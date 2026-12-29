@@ -52,7 +52,7 @@ function makeContext({ hasUI = false, confirm = false } = {}) {
     notifications,
     statuses,
     ui: {
-      theme: { fg: (_color, text) => text },
+      theme: { fg: (_color, text) => text, bg: (_, text) => text, bold: text => text },
       notify: (message, type) => notifications.push({ message, type }),
       setStatus: (key, value) => statuses.push({ key, value }),
       confirm: async () => confirm,

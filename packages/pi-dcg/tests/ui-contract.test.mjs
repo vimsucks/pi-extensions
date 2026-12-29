@@ -48,7 +48,13 @@ function selectorHarness(t, Engine = TuiMainScreen) {
     owner, selectors, terminal, tui,
     visible: () => tui.getFocusedComponent() === owner.editor ? undefined : tui.getFocusedComponent(),
     confirm: (title, message, options) => owner.showExtensionConfirm(title, message, options),
-    uiContext: { theme, custom: owner.showExtensionCustom.bind(owner) },
+    uiContext: { theme, custom(factory, options) {
+      assert.equal(options.overlay, true);
+      assert.equal(options.overlayOptions.anchor, "bottom-center");
+      assert.equal(options.overlayOptions.width, "100%");
+      assert.equal(options.overlayOptions.margin.bottom, 0);
+      return owner.showExtensionCustom(factory, options);
+    } },
     opened(index) {
       if (selectors[index]) return Promise.resolve(selectors[index]);
       arrivals[index] ??= deferred();
@@ -229,6 +235,11 @@ test("short reviews default to denial and require an explicit selection to appro
     const pending = h.run("bash", { command: COMMAND });
     const selector = await ui.opened(index);
     const view = () => stripVTControlCharacters(selector.render(40).join("\n"));
+    const rows = view().split("\n");
+    assert.equal(rows[0], "─".repeat(40));
+    assert.equal(rows.at(-3), "─".repeat(40));
+    assert.match(rows.at(-1), /Enter/);
+    assert.doesNotMatch(view(), /[╭╮│╰╯]/);
     assert.match(view(), /DCG · Critical/);
     assert.match(view(), /❯ 1\. Deny/);
     assert.ok(view().includes(COMMAND));
@@ -310,7 +321,8 @@ test("compact review reflows on resize and works with a phone keyboard alone", {
     assert.match(page, /Y at end.*N deny/);
   }
   assert.match(pages.at(-1), /Y approve.*N deny/);
-  const body = pages.flatMap(page => page.split("\n").slice(1, -2)).map(row => row.slice(2, -2).trimEnd()).join("");
+  // Drop only the one-column display indent, preserving spaces in the command.
+  const body = pages.flatMap(page => page.split("\n").slice(1, -2)).map(row => row.slice(1)).join("");
   assert.match(body, /tail\\n\\u001b\[31m\\u202e/);
   assert.match(body, /fixture policy/);
   ui.terminal.input("Y");

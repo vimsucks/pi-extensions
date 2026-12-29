@@ -98,7 +98,7 @@ DCG confirmation dialogs run one at a time per extension instance, so parallel b
 
 ### Review a command
 
-The terminal panel shows the reported severity, escaped command, working directory and reason. It starts on **Deny**. Use Up/Down or a number to select an action, then Enter to confirm. **Allow once** applies to this request only. **Deny and redirect** is available for agent requests.
+The full-width panel opens at the bottom of the terminal. It shows the reported severity, escaped command, working directory and reason. It starts on **Deny**. Use Up/Down or a number to select an action, then Enter to confirm. **Allow once** applies to this request only. **Deny and redirect** is available for agent requests.
 
 - **Esc** or **N** denies. **R** denies and asks for guidance on an agent request.
 - **Space** or Page Down advances. **B** or Page Up goes back. **D** toggles details.

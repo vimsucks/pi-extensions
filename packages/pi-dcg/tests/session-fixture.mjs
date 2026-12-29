@@ -155,7 +155,7 @@ export async function fixture(t, options = {}) {
             // Route the fixture's deferred decisions through the actual review component.
             const { promise, resolve, reject } = Promise.withResolvers();
             const panel = factory({ terminal: { rows: 40 }, requestRender() {} },
-              { fg: (_, value) => value }, getKeybindings(), resolve);
+              { fg: (_, value) => value, bg: (_, value) => value, bold: value => value }, getKeybindings(), resolve);
             const title = panel.render(200).join("\n");
             const opts = { signal: checks.at(-1).request.signal };
             confirmations.push({ title, message: "", opts });

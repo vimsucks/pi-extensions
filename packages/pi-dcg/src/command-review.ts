@@ -1,4 +1,4 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { t } from "./i18n.js";
@@ -109,6 +109,7 @@ export async function reviewCommand(
 export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: AbortSignal): Promise<string | false> {
   const { review } = page;
   return ctx.ui.custom<string | false>((tui, theme, keys, done) => {
+    const border = new DynamicBorder(text => theme.fg("accent", text));
     let lines: ReviewLine[] = [];
     let columns = 0;
     let height = 0;
@@ -142,7 +143,7 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
         if (width < 16 || tui.terminal.rows < 4) {
           return [truncateToWidth(`${page.notice ? t("close", "N close") : t("no", "N deny")} · ${t("enlarge", "enlarge terminal")}`, width)];
         }
-        const inner = width - 4;
+        const inner = width - 2;
         if (columns !== width || rows !== tui.terminal.rows) {
           rows = tui.terminal.rows;
           selected = 0;
@@ -153,7 +154,13 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
         if (!lines.length) lines = layout(page, inner, inDetails);
         menu = !!page.choices && !inDetails && rows >= 10;
         const choices = menu ? page.choices! : [];
-        height = Math.min(16, rows - 2 - choices.length);
+        // Reserve the controls before paging. Tiny terminals keep all available rows for review.
+        const framed = rows >= 10;
+        const available = rows - (framed ? 4 : 2) - choices.length;
+        // Trim decorative spacing before splitting the command across pages.
+        const spaces = framed ? Math.max(0, available - Math.min(16, lines.length)) : 0;
+        const gap = (priority: number) => spaces >= priority ? [""] : [];
+        height = Math.min(16, available - Math.min(spaces, menu ? 5 : 4));
         const scrolling = lines.length > height;
         if (scrolling) height--;
         top = Math.min(top, Math.max(0, lines.length - height));
@@ -167,22 +174,33 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
           const full = t("hint", "↑↓ Select · Enter Confirm · Esc Deny") + details;
           hints = visibleWidth(full) <= inner ? full : t("short", "↑↓ Enter Esc") + details;
         }
-        const edge = (left: string, label: string, right: string) =>
-          theme.fg(page.choices && left === "╭" ? risk(review.severity)[1] : "accent", `${left} ${label} ${"─".repeat(inner - visibleWidth(label))}${right}`);
-        const side = theme.fg("accent", "│");
-        const row = (text: string) => `${side} ${text}${" ".repeat(inner - visibleWidth(text))} ${side}`;
-        const body = lines.slice(top, end).map(line => row(theme.fg(line.color, line.text)));
-        if (scrolling) body.push(row(theme.fg("muted", navigation(inner, top, end, lines.length))));
-        choices.forEach((label, index) => {
+        const badge = truncateToWidth(title, inner - 2, "…");
+        const color = page.choices && !inDetails ? risk(review.severity)[1] : "accent";
+        const heading = " " + theme.bg("selectedBg", ` ${theme.fg(color, badge)} `);
+        const body = lines.slice(top, end).map(line => {
+          const text = line.color === "text" && !inDetails && page.choices ? theme.bold(line.text) : line.text;
+          return " " + theme.fg(line.color, text);
+        });
+        if (scrolling) body.push(" " + theme.fg("muted", navigation(inner, top, end, lines.length)));
+        const options = choices.map((label, index) => {
           const locked = index === 1 && !canApprove;
           const prefix = `${index === selected ? "❯" : " "} ${index + 1}. `;
           const text = prefix + (locked ? t("end", "Read to end") : label);
-          body.push(row(theme.fg(locked ? "muted" : index === selected ? "accent" : "text", truncateToWidth(text, inner))));
+          return theme.fg(locked ? "muted" : index === selected ? "accent" : "text", truncateToWidth(text, width, "…"));
         });
+        const divider = framed ? border.render(width) : [];
         return [
-          edge("╭", truncateToWidth(title, inner, "…"), "╮"),
+          ...divider,
+          ...gap(4),
+          heading,
+          ...gap(1),
           ...body,
-          edge("╰", truncateToWidth(hints, inner, "…"), "╯"),
+          ...(menu ? gap(2) : []),
+          ...options,
+          ...gap(menu ? 3 : 2),
+          ...divider,
+          ...gap(menu ? 5 : 3),
+          " " + theme.fg("dim", truncateToWidth(hints, inner, "…")),
         ];
       },
       handleInput(data: string) {
@@ -231,5 +249,14 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
       },
     };
     return component;
-  }, { overlay: true, overlayOptions: { width: 76 }, blocked: { kind: "permission", message: "Review dcg warning" } });
+  }, {
+    overlay: true,
+    overlayOptions: {
+      anchor: "bottom-center",
+      width: "100%",
+      maxHeight: "100%",
+      margin: { left: 0, right: 0, bottom: 0 },
+    },
+    blocked: { kind: "permission", message: "Review dcg warning" },
+  });
 }
