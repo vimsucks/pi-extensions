@@ -20,12 +20,21 @@ Do not load both installations at the same time. Run `/reload` in Pi after chang
 
 ## Extensions
 
+- [Copy code](#copy-code): search and copy code blocks from assistant replies.
 - [Herdr session title](#herdr-session-title): synchronize a Pi session name with its Herdr App tab.
 - [pi-goon](packages/pi-goon/README.md): continue a session without a new model prompt.
 - [pi-user-message-box](packages/pi-user-message-box/README.md): render user messages in a bordered box.
 - [pi-inline-skills](packages/pi-inline-skills/README.md): invoke skills with inline mentions.
 
 The last three extensions were migrated from their respective standalone repositories. Those archived repositories retain their original commit histories. Their individual licenses and attribution notices remain in `packages/`.
+
+## Copy code
+
+Run `/copy-code` to browse Markdown code blocks in assistant replies on the current branch. The newest replies appear first. Blocks within a reply stay in source order. The picker excludes inline code, user messages, thinking, and tool calls and results.
+
+Type to filter by language or code. Use Up and Down to select a block and Page Up and Page Down to scroll its preview. Press Enter to copy the code without Markdown fences using Pi's clipboard support. Press Esc to cancel.
+
+The picker opens even for a single block. If there are no blocks, the command leaves the clipboard unchanged.
 
 ## Herdr session title
 
