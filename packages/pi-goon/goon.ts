@@ -1,3 +1,4 @@
+import { t } from "./src/i18n.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   CONTINUE_COMMAND_DESCRIPTION,
@@ -17,7 +18,7 @@ export default function invisibleContinueExtension(pi: ExtensionAPI) {
   const shortcut = readShortcut();
   if (shortcut !== null) {
     pi.registerShortcut(shortcut, {
-      description: CONTINUE_COMMAND_DESCRIPTION,
+      get description() { return t("description", CONTINUE_COMMAND_DESCRIPTION); },
       handler: (ctx) => runContinueCommand(pi, ctx, ""),
     });
   }
@@ -29,7 +30,7 @@ export default function invisibleContinueExtension(pi: ExtensionAPI) {
   });
 
   pi.registerCommand("goon", {
-    description: CONTINUE_COMMAND_DESCRIPTION,
+    get description() { return t("description", CONTINUE_COMMAND_DESCRIPTION); },
     handler: async (args, ctx) => {
       runContinueCommand(pi, ctx, args);
     },
@@ -47,9 +48,9 @@ function runContinueCommand(
     const last = getLastAssistantMessageText(ctx.sessionManager.getEntries());
     ctx.ui.notify(
       [
-        "pi-goon status:",
-        `  Agent idle: ${ctx.isIdle() ? "yes" : "no"}`,
-        `  Last assistant: ${last ?? "(none)"}`.slice(0, 120),
+        t("status", "pi-goon status:"),
+        `  ${t("idle", "Agent idle")}: ${ctx.isIdle() ? t("yes", "yes") : t("no", "no")}`,
+        `  ${t("last", "Last assistant")}: ${last ?? t("none", "(none)")}`.slice(0, 120),
       ].join("\n"),
       "info",
     );
@@ -59,9 +60,9 @@ function runContinueCommand(
   if (subcommand === "help") {
     ctx.ui.notify(
       [
-        "pi-goon  /goon     Resume loop invisibly",
-        "                        /goon status  Show diagnostics",
-        "                        /goon help    This message",
+        `pi-goon  /goon     ${t("resume", "Resume loop invisibly")}`,
+        `                        /goon status  ${t("diagnostics", "Show diagnostics")}`,
+        `                        /goon help    ${t("help", "This message")}`,
       ].join("\n"),
       "info",
     );

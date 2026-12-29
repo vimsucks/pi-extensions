@@ -13,12 +13,22 @@ pi install git:github.com/vimsucks/pi-extensions
 For local development, install the checkout instead:
 
 ```sh
-pi install /path/to/pi-extensions
+cd /path/to/pi-extensions
+npm install --omit=dev --legacy-peer-deps
+pi install "$PWD"
 ```
 
 Do not load both installations at the same time. Run `/reload` in Pi after changing a local checkout.
 
+Install [dcg](https://github.com/Dicklesworthstone/destructive_command_guard) to use the command guard. Run `/dcg` to check it. Do not enable a second copy of pi-dcg. The guard fails open on bridge errors unless you set `PI_DCG_ON_ERROR=block`.
+
+## Language
+
+Install `npm:@juicesharp/rpiv-i18n` as a Pi extension for `/languages`. Select Chinese or English. Menus and notifications use the current language; reload Pi to refresh cached command descriptions. Without the SDK, the interface uses English. The extensions do not translate commands, model input, external diagnostics or user text.
+
 ## Extensions
+
+- [pi-dcg](packages/pi-dcg/README.md): review shell commands in a terminal menu. Based on [jvm/pi-mono at pi-dcg 0.5.1](https://github.com/jvm/pi-mono/tree/f1087d2595a5b9cf224421191289134e83561f9f/packages/pi-dcg) under its [MIT license](packages/pi-dcg/LICENSE).
 
 - [Copy code](#copy-code): search and copy code blocks from assistant replies.
 - [Herdr session title](#herdr-session-title): synchronize a Pi session name with its Herdr App tab.

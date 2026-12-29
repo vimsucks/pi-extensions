@@ -1,0 +1,12 @@
+{
+  "description": "Resume the agentic loop without sending a prompt the LLM can read",
+  "status": "pi-goon status:",
+  "idle": "Agent idle",
+  "yes": "yes",
+  "no": "no",
+  "last": "Last assistant",
+  "none": "(none)",
+  "resume": "Resume loop invisibly",
+  "diagnostics": "Show diagnostics",
+  "help": "This message"
+}

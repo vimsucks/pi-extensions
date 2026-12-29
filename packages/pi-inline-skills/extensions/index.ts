@@ -1,3 +1,4 @@
+import { t } from "../src/i18n.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
@@ -22,13 +23,13 @@ export default function piInlineSkills(pi: ExtensionAPI) {
 
   pi.registerMessageRenderer(CUSTOM_MESSAGE_TYPE, (message, { expanded }, theme) => {
     if (!isInvocationDetails(message.details)) {
-      return new Text(theme.fg("warning", "[skills] Invalid invocation metadata"), 0, 0);
+      return new Text(theme.fg("warning", t("invalid", "[skills] Invalid invocation metadata")), 0, 0);
     }
 
     const names = message.details.skills.map((skill) => skill.name).join(", ");
     if (!expanded) {
       return new Text(
-        theme.fg("customMessageLabel", "[skills] ") + theme.fg("customMessageText", names),
+        theme.fg("customMessageLabel", `${t("skills", "[skills]")} `) + theme.fg("customMessageText", names),
         0,
         0,
       );
@@ -38,7 +39,7 @@ export default function piInlineSkills(pi: ExtensionAPI) {
       .map((skill) => `${skill.name} (${skill.mode})\n  ${skill.path}\n  sha256:${skill.digest}`)
       .join("\n\n");
     return new Text(
-      `${theme.fg("customMessageLabel", "[skills]")}\n${theme.fg("customMessageText", summary)}\n\n${contentToText(message.content)}`,
+      `${theme.fg("customMessageLabel", t("skills", "[skills]"))}\n${theme.fg("customMessageText", summary)}\n\n${contentToText(message.content)}`,
       0,
       0,
     );
@@ -72,7 +73,7 @@ export default function piInlineSkills(pi: ExtensionAPI) {
           .map((skill) => ({
             value: skill.name,
             label: `/${skill.name}`,
-            description: skill.description || "Pi skill",
+            description: skill.description || t("skill", "Pi skill"),
           }));
 
         return items.length > 0 ? { prefix: completion.fragment, items } : null;
@@ -119,7 +120,7 @@ export default function piInlineSkills(pi: ExtensionAPI) {
     if (event.streamingBehavior) {
       if (ctx.hasUI) {
         ctx.ui.notify(
-          "Inline skills are not injected into steering or follow-up messages; submit the prompt when Pi is idle.",
+          t("idle", "Inline skills are not injected into steering or follow-up messages; submit the prompt when Pi is idle."),
           "warning",
         );
       }
@@ -170,7 +171,7 @@ async function buildMessage(
     } catch (error) {
       if (ctx.hasUI) {
         ctx.ui.notify(
-          `Failed to load inline skill ${name}: ${error instanceof Error ? error.message : String(error)}`,
+          `${t("load", "Failed to load inline skill")} ${name}: ${error instanceof Error ? error.message : String(error)}`,
           "warning",
         );
       }

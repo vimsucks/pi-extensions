@@ -1,0 +1,235 @@
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+
+import { t } from "./i18n.js";
+
+export interface Review {
+  command: string;
+  cwd: string;
+  summary: string;
+  severity: string;
+  details: string;
+}
+
+interface ReviewLine {
+  text: string;
+  color: "text" | "muted" | "warning";
+}
+
+export interface ReviewPage {
+  title: string;
+  review: Review;
+  notice?: string;
+  actions: (width: number, ready: boolean) => string;
+  keys: string;
+  requireEnd?: boolean;
+  choices?: string[];
+}
+
+function risk(severity: string): [string, "error" | "warning" | "accent" | "success"] {
+  switch (severity.toLowerCase()) {
+    case "critical": return [t("critical", "Critical"), "error"];
+    case "high": return [t("high", "High"), "warning"];
+    case "medium": return [t("medium", "Medium"), "accent"];
+    case "low": return [t("low", "Low"), "success"];
+    default: return [severity || t("review", "Review command"), "accent"];
+  }
+}
+
+// Prose wrapping trims spaces at line breaks. Shell literals must keep them.
+function wrapLiteral(message: string, width: number): string[] {
+  const rows: string[] = [];
+  const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  for (const line of message.split("\n")) {
+    let start = 0;
+    let used = 0;
+    for (const { index, segment } of segments.segment(line)) {
+      const cells = visibleWidth(segment);
+      if (used + cells > width) {
+        rows.push(line.slice(start, index));
+        start = index;
+        used = 0;
+      }
+      used += cells;
+    }
+    rows.push(line.slice(start));
+  }
+  return rows;
+}
+
+function layout({ review, notice }: ReviewPage, width: number, inDetails: boolean): ReviewLine[] {
+  const lines: ReviewLine[] = [];
+  const add = (color: ReviewLine["color"], rows: string[]) => {
+    for (const text of rows) lines.push({ text, color });
+  };
+  if (inDetails) {
+    add("text", wrapTextWithAnsi(review.details, width));
+  } else {
+    add("text", wrapLiteral(`${notice ? t("cmd", "Cmd") : t("run", "Run")} ${review.command}`, width));
+    add("muted", wrapLiteral(`${t("cwd", "In")}  ${review.cwd}`, width));
+    if (review.summary) add("warning", wrapTextWithAnsi(review.summary, width));
+    for (const paragraph of notice?.split("\n") ?? []) {
+      add("text", paragraph.startsWith('"') ? wrapLiteral(paragraph, width) : wrapTextWithAnsi(paragraph, width));
+    }
+  }
+  return lines;
+}
+
+function actions(width: number, ready: boolean, hasDetails: boolean, redirect: boolean): string {
+  const approve = ready ? t("yes", "Y approve") : t("last", "Y at end");
+  const deny = t("no", "N deny");
+  const labels = [approve, deny, hasDetails ? "D" : "", redirect ? t("steer", "R redirect") : ""];
+  const full = labels.filter(Boolean).join(" ");
+  return visibleWidth(full) <= width ? full : [approve, "N", hasDetails ? "D" : "", redirect ? "R" : ""].join(" ").trim();
+}
+
+function navigation(width: number, top: number, end: number, total: number): string {
+  const progress = `${end}/${total}`;
+  const hint = end === total ? t("prev", "B back") : top ? t("scroll", "Space next · B back") : t("next", "Space next");
+  const compact = end === total ? "B" : t("space", "Space");
+  const nav = visibleWidth(hint) + progress.length < width ? hint : compact;
+  return visibleWidth(nav) + progress.length < width ? nav + progress.padStart(width - visibleWidth(nav)) : nav;
+}
+
+export async function reviewCommand(
+  ctx: ExtensionContext, review: Review, signal: AbortSignal, redirect: boolean,
+): Promise<boolean | "redirect"> {
+  const choices = [t("deny", "Deny"), t("allow", "Allow once")];
+  if (redirect) choices.push(t("redirect", "Deny and redirect"));
+  const key = await reviewPanel(ctx, {
+    title: `DCG · ${risk(review.severity)[0]}`, review, choices,
+    keys: redirect ? "yr" : "y",
+    actions: (width, ready) => actions(width, ready, !!review.details, redirect),
+  }, signal);
+  if (key === "r" && redirect) return "redirect";
+  return key === "y";
+}
+
+// Only the body scrolls. Approval and policy changes require a rendered last page.
+export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: AbortSignal): Promise<string | false> {
+  const { review } = page;
+  return ctx.ui.custom<string | false>((tui, theme, keys, done) => {
+    let lines: ReviewLine[] = [];
+    let columns = 0;
+    let height = 0;
+    let top = 0;
+    let savedTop = 0;
+    let inDetails = false;
+    let canApprove = false;
+    let finished = false;
+    let selected = 0;
+    let menu = false;
+    let rows = 0;
+    const finish = (key: string | false) => {
+      if (finished) return;
+      finished = true;
+      signal.removeEventListener("abort", cancel);
+      done(signal.aborted ? false : key);
+    };
+    const cancel = () => finish(false);
+    signal.addEventListener("abort", cancel, { once: true });
+    if (signal.aborted) queueMicrotask(cancel);
+
+    const component = {
+      focused: true,
+      invalidate() { canApprove = false; },
+      dispose: cancel,
+      render(width: number) {
+        canApprove = false;
+        height = 0;
+        // A newer Pi dialog may own the keyboard. Do not cover its options.
+        if (!this.focused) { selected = 0; return []; }
+        if (width < 16 || tui.terminal.rows < 4) {
+          return [truncateToWidth(`${page.notice ? t("close", "N close") : t("no", "N deny")} · ${t("enlarge", "enlarge terminal")}`, width)];
+        }
+        const inner = width - 4;
+        if (columns !== width || rows !== tui.terminal.rows) {
+          rows = tui.terminal.rows;
+          selected = 0;
+          columns = width;
+          top = savedTop = 0;
+          lines = [];
+        }
+        if (!lines.length) lines = layout(page, inner, inDetails);
+        menu = !!page.choices && !inDetails && rows >= 10;
+        const choices = menu ? page.choices! : [];
+        height = Math.min(16, rows - 2 - choices.length);
+        const scrolling = lines.length > height;
+        if (scrolling) height--;
+        top = Math.min(top, Math.max(0, lines.length - height));
+        const end = Math.min(lines.length, top + height);
+        canApprove = !inDetails && end === lines.length;
+        const title = inDetails ? `DCG · ${t("details", "Details")}` : page.title;
+        const close = page.notice ? t("close", "N close") : t("no", "N deny");
+        let hints = inDetails ? `${t("back", "D back")}  ${close}` : page.actions(inner, canApprove);
+        if (menu) {
+          const details = review.details ? " · " + t("more", "D Details") : "";
+          const full = t("hint", "↑↓ Select · Enter Confirm · Esc Deny") + details;
+          hints = visibleWidth(full) <= inner ? full : t("short", "↑↓ Enter Esc") + details;
+        }
+        const edge = (left: string, label: string, right: string) =>
+          theme.fg(page.choices && left === "╭" ? risk(review.severity)[1] : "accent", `${left} ${label} ${"─".repeat(inner - visibleWidth(label))}${right}`);
+        const side = theme.fg("accent", "│");
+        const row = (text: string) => `${side} ${text}${" ".repeat(inner - visibleWidth(text))} ${side}`;
+        const body = lines.slice(top, end).map(line => row(theme.fg(line.color, line.text)));
+        if (scrolling) body.push(row(theme.fg("muted", navigation(inner, top, end, lines.length))));
+        choices.forEach((label, index) => {
+          const locked = index === 1 && !canApprove;
+          const prefix = `${index === selected ? "❯" : " "} ${index + 1}. `;
+          const text = prefix + (locked ? t("end", "Read to end") : label);
+          body.push(row(theme.fg(locked ? "muted" : index === selected ? "accent" : "text", truncateToWidth(text, inner))));
+        });
+        return [
+          edge("╭", truncateToWidth(title, inner, "…"), "╮"),
+          ...body,
+          edge("╰", truncateToWidth(hints, inner, "…"), "╯"),
+        ];
+      },
+      handleInput(data: string) {
+        if (keys.matches(data, "tui.select.cancel") || data === "n" || data === "N") return cancel();
+        if (!height || !this.focused || finished || signal.aborted) return;
+        if (menu && page.choices) {
+          const up = keys.matches(data, "tui.select.up");
+          const down = keys.matches(data, "tui.select.down");
+          const number = /^[123]$/.test(data) ? Number(data) - 1 : -1;
+          if (up || down || number >= 0) {
+            const next = number >= 0 ? number : selected + (up ? -1 : 1);
+            if (next >= 0 && next < page.choices.length && (next !== 1 || canApprove)) {
+              selected = next;
+              height = 0;
+              tui.requestRender();
+            }
+            return;
+          }
+          if (keys.matches(data, "tui.select.confirm")) {
+            if (selected === 0) return cancel();
+            if (selected === 1 && canApprove) return finish("y");
+            if (selected === 2) return finish("r");
+            return;
+          }
+        }
+        const key = data.toLowerCase();
+        if (key.length === 1 && page.keys.includes(key)) {
+          if (!inDetails && (canApprove || (!page.requireEnd && key !== "y"))) finish(key);
+          return;
+        }
+        if ((data === "d" || data === "D") && review.details) {
+          inDetails = !inDetails;
+          if (inDetails) savedTop = top;
+          top = inDetails ? 0 : savedTop;
+          lines = [];
+        } else if (keys.matches(data, "tui.select.down") || data === "j") top++;
+        else if (keys.matches(data, "tui.select.up") || data === "k") top--;
+        else if (keys.matches(data, "tui.select.pageDown") || data === " ") top += height;
+        else if (keys.matches(data, "tui.select.pageUp") || data === "b" || data === "B") top -= height;
+        else return;
+        selected = 0;
+        top = Math.max(0, top);
+        height = 0; // Do not skip unrendered pages on repeated key events.
+        canApprove = false;
+        tui.requestRender();
+      },
+    };
+    return component;
+  }, { overlay: true, overlayOptions: { width: 76 }, blocked: { kind: "permission", message: "Review dcg warning" } });
+}

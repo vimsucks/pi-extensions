@@ -1,3 +1,4 @@
+import { t } from "../i18n.ts";
 import { randomUUID } from "node:crypto";
 
 const LABEL = "pi.session-tab-title";
@@ -14,7 +15,7 @@ export default function (pi) {
     name = typeof name === "string" ? name.replace(/[\x00-\x1f\x7f-\x9f]/g, " ").trim() : "";
     try {
       const get = await pi.exec("hc", ["get", terminal, "--json"], { timeout: 3000 });
-      if (get.code !== 0) throw new Error("Could not read terminal information");
+      if (get.code !== 0) throw new Error(t("terminal", "Could not read terminal information"));
       const core = JSON.parse(get.stdout);
       const tabId = core.labels?.["herdr.tab"];
       const spaceId = core.labels?.["herdr.space"];
@@ -24,9 +25,9 @@ export default function (pi) {
       if (state?.owner !== globalThis[OWNER] || state?.tab !== tabId) state = null;
       if (state?.disabled || (!state && (!name || quit))) return;
       const list = await pi.exec("herdr-app", ["ls"], { timeout: 3000 });
-      if (list.code !== 0) throw new Error("Could not read the Herdr App layout");
+      if (list.code !== 0) throw new Error(t("layout", "Could not read the Herdr App layout"));
       const spaces = JSON.parse(list.stdout).spaces;
-      if (!Array.isArray(spaces)) throw new Error("Invalid Herdr App layout");
+      if (!Array.isArray(spaces)) throw new Error(t("invalid", "Invalid Herdr App layout"));
       const matches = [];
       for (const space of spaces) {
         if (space.machine != null || space.id !== spaceId || !Array.isArray(space.tabs)) continue;
@@ -38,7 +39,7 @@ export default function (pi) {
       const { tab, index } = matches[0];
       const save = async value => {
         const result = await pi.exec("hc", ["label", terminal, `${LABEL}=${value ? JSON.stringify(value) : ""}`], { timeout: 3000 });
-        if (result.code !== 0) throw new Error("Could not save tab title synchronization state");
+        if (result.code !== 0) throw new Error(t("save", "Could not save tab title synchronization state"));
       };
       if (tab.terminals.length !== 1) {
         if (state) await save({ ...state, disabled: true });
@@ -63,11 +64,11 @@ export default function (pi) {
       if (tab.name !== displayed || (target === null && state.last !== null)) {
         await save({ ...state, pending: target });
         const renamed = await pi.exec("herdr-app", ["do", "tab.rename", JSON.stringify({ id: tabId, name: target ?? "" })], { timeout: 3000 });
-        if (renamed.code !== 0) throw new Error("Could not rename Herdr tab");
+        if (renamed.code !== 0) throw new Error(t("rename", "Could not rename Herdr tab"));
       }
       await save(quit ? null : { ...state, last: target });
     } catch (error) {
-      ctx.ui.notify(`Herdr tab synchronization failed: ${error.message}`, "warning");
+      ctx.ui.notify(`${t("sync", "Herdr tab synchronization failed")}: ${error.message}`, "warning");
     }
   }
 

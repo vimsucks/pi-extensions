@@ -1,0 +1,7 @@
+{
+  "invalid": "[skills] Invalid invocation metadata",
+  "skills": "[skills]",
+  "skill": "Pi skill",
+  "idle": "Inline skills are not injected into steering or follow-up messages; submit the prompt when Pi is idle.",
+  "load": "Failed to load inline skill"
+}

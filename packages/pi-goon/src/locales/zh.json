@@ -1,0 +1,12 @@
+{
+  "description": "继续当前会话，不向模型发送新提示",
+  "status": "pi-goon 状态：",
+  "idle": "助手空闲",
+  "yes": "是",
+  "no": "否",
+  "last": "最近回复",
+  "none": "（无）",
+  "resume": "继续当前会话",
+  "diagnostics": "查看诊断信息",
+  "help": "显示帮助"
+}

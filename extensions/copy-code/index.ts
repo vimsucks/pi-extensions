@@ -1,6 +1,8 @@
 import { copyToClipboard, type ExtensionAPI, type ExtensionCommandContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
 import { Input, Key, Marked, matchesKey, replaceControlCharacters, truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { t } from "../i18n.ts";
+
 type CodeBlock = { language: string; code: string };
 
 export function collectCodeBlocks(entries: readonly SessionEntry[]): CodeBlock[] {
@@ -21,7 +23,7 @@ export function collectCodeBlocks(entries: readonly SessionEntry[]): CodeBlock[]
 
 export function pickCodeBlock(ctx: ExtensionCommandContext, blocks: CodeBlock[]): Promise<string | undefined> {
   return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
-    const search = new Input({ prompt: "Search: " });
+    const search = new Input({ prompt: t("search", "Search: ") });
     let matches = blocks;
     let selected = 0;
     let scroll = 0;
@@ -56,7 +58,7 @@ export function pickCodeBlock(ctx: ExtensionCommandContext, blocks: CodeBlock[])
       render(width) {
         const lines = search.render(width);
         const current = matches[selected];
-        if (!current) return [...lines, truncateToWidth("No matches", width)];
+        if (!current) return [...lines, truncateToWidth(t("empty", "No matches"), width)];
         const rows = Math.max(2, tui.terminal.rows - 5);
         const count = Math.min(matches.length, 7, Math.max(1, Math.floor(rows / 3)));
         const start = Math.max(0, Math.min(selected - Math.floor(count / 2), matches.length - count));
@@ -66,14 +68,14 @@ export function pickCodeBlock(ctx: ExtensionCommandContext, blocks: CodeBlock[])
           const line = truncateToWidth(`${i === selected ? ">" : " "} ${label}`, width);
           lines.push(i === selected ? theme.fg("accent", line) : line);
         }
-        lines.push(theme.fg("dim", truncateToWidth(`Preview ${selected + 1}/${matches.length}`, width)));
+        lines.push(theme.fg("dim", truncateToWidth(`${t("preview", "Preview")} ${selected + 1}/${matches.length}`, width)));
         page = rows - count;
         const preview = current.code.split("\n").flatMap(line =>
           wrapTextWithAnsi(replaceControlCharacters(line.replaceAll("\t", "    ")), width));
         maxScroll = Math.max(0, preview.length - page);
         scroll = Math.min(scroll, maxScroll);
         lines.push(...preview.slice(scroll, scroll + page));
-        lines.push(theme.fg("dim", truncateToWidth("↑↓ Select  Enter Copy  Esc Cancel  PgUp/PgDn Preview", width)));
+        lines.push(theme.fg("dim", truncateToWidth(t("keys", "↑↓ Select  Enter Copy  Esc Cancel  PgUp/PgDn Preview"), width)));
         return lines;
       },
     };
@@ -82,16 +84,16 @@ export function pickCodeBlock(ctx: ExtensionCommandContext, blocks: CodeBlock[])
 
 export default function copyCode(pi: ExtensionAPI): void {
   pi.registerCommand("copy-code", {
-    description: "Browse and copy code blocks from assistant replies",
+    get description() { return t("copy", "Browse and copy code blocks from assistant replies"); },
     async handler(_args, ctx) {
-      if (ctx.mode !== "tui") return ctx.ui.notify("Copy code requires interactive mode.", "warning");
+      if (ctx.mode !== "tui") return ctx.ui.notify(t("tui", "Copy code requires interactive mode."), "warning");
       const blocks = collectCodeBlocks(ctx.sessionManager.getBranch());
-      if (!blocks.length) return ctx.ui.notify("No code blocks in assistant replies.", "info");
+      if (!blocks.length) return ctx.ui.notify(t("none", "No code blocks in assistant replies."), "info");
       const code = await pickCodeBlock(ctx, blocks);
       if (code === undefined) return;
       try {
         await copyToClipboard(code);
-        ctx.ui.notify("Copied code block.", "info");
+        ctx.ui.notify(t("copied", "Copied code block."), "info");
       } catch (error) {
         ctx.ui.notify(error instanceof Error ? error.message : String(error), "error");
       }
