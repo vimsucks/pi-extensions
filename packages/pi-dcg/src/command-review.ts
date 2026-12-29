@@ -1,5 +1,5 @@
 import { DynamicBorder, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
 import { t } from "./i18n.js";
 
@@ -26,13 +26,15 @@ export interface ReviewPage {
   choices?: string[];
 }
 
-function risk(severity: string): [string, "error" | "warning" | "accent" | "success"] {
+function risk(severity: string): [label: string, background?: string, foreground?: string] {
+  const white = "255;255;255";
+  const black = "0;0;0";
   switch (severity.toLowerCase()) {
-    case "critical": return [t("critical", "Critical"), "error"];
-    case "high": return [t("high", "High"), "warning"];
-    case "medium": return [t("medium", "Medium"), "accent"];
-    case "low": return [t("low", "Low"), "success"];
-    default: return [severity || t("review", "Review command"), "accent"];
+    case "critical": return [t("critical", "Critical"), "220;38;38", white];
+    case "high": return [t("high", "High"), "249;115;22", black];
+    case "medium": return [t("medium", "Medium"), "250;204;21", black];
+    case "low": return [t("low", "Low"), "37;99;235", white];
+    default: return [severity || t("review", "Review command")];
   }
 }
 
@@ -174,9 +176,11 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
           const full = t("hint", "↑↓ Select · Enter Confirm · Esc Deny") + details;
           hints = visibleWidth(full) <= inner ? full : t("short", "↑↓ Enter Esc") + details;
         }
-        const badge = truncateToWidth(title, inner - 2, "…");
-        const color = page.choices && !inDetails ? risk(review.severity)[1] : "accent";
-        const heading = " " + theme.bg("selectedBg", ` ${theme.fg(color, badge)} `);
+        const badge = stripTerminalSequences(truncateToWidth(title, inner - 2, "…"));
+        const [, background, foreground] = risk(review.severity);
+        const heading = page.choices && !inDetails && background && foreground
+          ? ` \x1b[1;48;2;${background};38;2;${foreground}m ${badge} \x1b[0m`
+          : " " + theme.bg("selectedBg", ` ${theme.fg(page.choices && !inDetails ? "text" : "accent", badge)} `);
         const body = lines.slice(top, end).map(line => {
           const text = line.color === "text" && !inDetails && page.choices ? theme.bold(line.text) : line.text;
           return " " + theme.fg(line.color, text);
