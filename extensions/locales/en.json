@@ -6,11 +6,5 @@
   "copy": "Browse and copy code blocks from assistant replies",
   "tui": "Copy code requires interactive mode.",
   "none": "No code blocks in assistant replies.",
-  "copied": "Copied code block.",
-  "terminal": "Could not read terminal information",
-  "layout": "Could not read the Herdr App layout",
-  "invalid": "Invalid Herdr App layout",
-  "save": "Could not save tab title synchronization state",
-  "rename": "Could not rename Herdr tab",
-  "sync": "Herdr tab synchronization failed"
+  "copied": "Copied code block."
 }
