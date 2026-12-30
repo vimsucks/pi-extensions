@@ -152,6 +152,7 @@ export function formatDcgReview(hook: DcgHookOutput) {
   const details = guidance(explanation === summary ? "" : explanation, alternative);
   if (meta) details.unshift(meta);
   return {
+    ruleId: hook.ruleId ? policyText(hook, hook.ruleId, 256) : undefined,
     summary: truncate(summary, MAX_FIELD_CHARS),
     details: truncate(details.join("\n\n"), MAX_REASON_CHARS),
     severity: policyText(hook, hook.severity ?? "", 80).replace(/\s+/g, " "),

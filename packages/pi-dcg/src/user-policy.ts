@@ -10,7 +10,7 @@ import type { Change } from "./recovery.js";
 export class PolicyBusyError extends Error {}
 
 export function validRule(rule?: string): rule is string {
-  return !!rule && rule.length <= 160 && /^\w[\w.-]*:\w[\w.-]*$/.test(rule);
+  return typeof rule === "string" && rule.length <= 160 && /^\w[\w.-]*:\w[\w.-]*$/.test(rule);
 }
 
 function check(valid: unknown): asserts valid {
@@ -20,35 +20,44 @@ function check(valid: unknown): asserts valid {
 // Edit only an ordinary table or assignment. Reparse and compare the *entire*
 // document so a lookalike inside another table or multiline string cannot win.
 export function setAsk(text: string, rule: string): string {
-  check(validRule(rule));
+  return editPolicy(text, rule, "ask");
+}
+
+export type PolicyMode = "ask" | "deny";
+
+export function editPolicy(text: string, rule: string | undefined, mode: PolicyMode): string {
+  check((rule === undefined || validRule(rule)) && (mode === "ask" || mode === "deny"));
   const expected = parse(text);
   const policy = expected.policy ??= Object.create(null);
   check(typeof policy === "object" && !Array.isArray(policy) && !(policy instanceof Date));
-  const rules = policy.rules ??= Object.create(null);
-  check(typeof rules === "object" && !Array.isArray(rules) && !(rules instanceof Date));
-  const previous = rules[rule];
-  check(previous === undefined || previous === "deny");
-  rules[rule] = "ask";
+  const table = rule ? (policy.rules ??= Object.create(null)) : policy;
+  check(typeof table === "object" && !Array.isArray(table) && !(table instanceof Date));
+  const key = rule ?? "default_mode";
+  const previous = table[key];
+  check(previous === undefined || (previous !== mode && (previous === "ask" || previous === "deny")));
+  table[key] = mode;
 
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  const header = /^\[policy\.rules\][ \t]*(?:#[^\r\n]*)?$/m;
-  const assignment = `"${rule}" = "ask"`;
+  const header = rule ? /^\[policy\.rules\][ \t]*(?:#[^\r\n]*)?$/m : /^\[policy\][ \t]*(?:#[^\r\n]*)?$/m;
+  const assignment = `${rule ? JSON.stringify(rule) : key} = "${mode}"`;
   let edited: string;
   if (previous) {
-    const deny = /^([ \t]*["']([\w.:-]+)["'][ \t]*=[ \t]*)["']deny["']/gm;
-    edited = text.replace(deny, (line, prefix, key) => key === rule ? `${prefix}"ask"` : line);
+    const setting = /^([ \t]*["']?([\w.:-]+)["']?[ \t]*=[ \t]*)["'](?:ask|deny)["']/gm;
+    edited = text.replace(setting, (line, prefix, name) => name === key ? `${prefix}"${mode}"` : line);
   } else if (header.test(text)) {
     edited = text.replace(header, line => line + newline + assignment);
   } else {
-    edited = (text ? text + newline : "") + `[policy.rules]${newline}${assignment}${newline}`;
+    const section = rule ? "[policy.rules]" : "[policy]";
+    edited = (text ? text + newline : "") + section + newline + assignment + newline;
   }
   check(isDeepStrictEqual(parse(edited), expected));
   return edited;
 }
 
-interface PolicyConfig {
+export interface PolicyConfig {
+  packs?: { enabled: string[] };
   config_sources: { level: string; path: string; status: string; authority: string }[];
-  policy: { rules: Record<string, string> };
+  policy: { default_mode?: string | null; rules: Record<string, string>; packs?: Record<string, string> };
   warnings: unknown[];
 }
 
@@ -100,8 +109,8 @@ async function managedSource(target: string, chez: (args: string[]) => Promise<s
 }
 
 export async function preparePolicy(
-  rule: string, env: NodeJS.ProcessEnv, config: (path?: string) => Promise<PolicyConfig>,
-  chez: (args: string[]) => Promise<string>, signal: AbortSignal,
+  rule: string | undefined, env: NodeJS.ProcessEnv, config: (path?: string) => Promise<PolicyConfig>,
+  chez: (args: string[]) => Promise<string>, signal: AbortSignal, mode: PolicyMode = "ask",
 ): Promise<Change> {
   check(env.HOME && isAbsolute(env.HOME) && !env.DCG_CONFIG);
   const roots = [env.XDG_CONFIG_HOME, join(env.HOME, ".config")];
@@ -124,11 +133,12 @@ export async function preparePolicy(
   const before = await inspect();
   const { target, source, original } = before;
   const destination = source ?? target;
-  const edited = setAsk(original?.text ?? "", rule);
+  const edited = editPolicy(original?.text ?? "", rule, mode);
+  const matches = (value: PolicyConfig) => (rule ? value.policy.rules[rule] : value.policy.default_mode) === mode;
 
   return {
-    notice: `Rule: ${rule}\nAll matching commands, all projects and DCG clients using your user policy. ` +
-      `Replaces blocking with a prompt where supported. Nothing runs now.\n${source ? "chezmoi source" : "User file"}:\n` +
+    notice: `Rule: ${rule ?? "default_mode"} → ${mode}\nAll matching commands, all projects and DCG clients using your user policy. ` +
+      `Nothing runs now.\n${source ? "chezmoi source" : "User file"}:\n` +
       displayLiteral(destination),
     async apply() {
       signal.throwIfAborted();
@@ -148,7 +158,7 @@ export async function preparePolicy(
         await file.sync();
         const candidate = await config(stage);
         check(candidate.config_sources.some(s => s.level === "explicit" && s.path === stage && s.status === "loaded") &&
-          candidate.warnings.length === 0 && candidate.policy.rules[rule] === "ask");
+          candidate.warnings.length === 0 && matches(candidate));
         if (original) await file.chmod(original.mode);
         const { dev, ino, ctimeMs } = await file.stat();
         const staged = await snapshot(stage);
@@ -167,7 +177,7 @@ export async function preparePolicy(
         }
         replaced = true;
         if (source) await chez(["apply", ...chezFlags, "--include=files", "--", target]);
-        check((await snapshot(target))?.text === edited && (await config()).policy.rules[rule] === "ask");
+        check((await snapshot(target))?.text === edited && matches(await config()));
       } finally {
         try {
           if (!replaced) {

@@ -218,5 +218,12 @@ for (const managed of [false, true]) {
     if (managed) assert.equal(await readFile(target, "utf8"), await readFile(source, "utf8"));
     assert.equal((await check()).decision, "ask");
     assert.equal((await check()).decision, "ask");
+    const changeDefault = await recovery.prepareSetting(cwd, undefined, "ask", signal);
+    await changeDefault.apply();
+    assert.equal((await recovery.readPolicy(cwd, signal)).policy.default_mode, "ask");
+    const deny = await recovery.prepareSetting(cwd, block.rule, "deny", signal);
+    await deny.apply();
+    assert.equal((await check()).decision, "deny");
+    assert.equal((await recovery.readPolicy(cwd, signal)).policy.default_mode, "ask");
   });
 }

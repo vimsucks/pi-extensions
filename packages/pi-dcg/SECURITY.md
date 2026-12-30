@@ -30,6 +30,14 @@ The bridge:
 - shows the full escaped command and directory separately from plain-text policy guidance. The terminal panel accepts approval only on the last page of the command, directory, and reason. The optional rule and remediation view cannot approve. RPC clients receive the full warning and control its presentation;
 - preserves hard dcg denials without a one-click bypass.
 
+### Session controls and persisted metadata
+
+The terminal dashboard can disable command checks for the current session after explicit confirmation. This removes DCG protection while OFF, including checks on agent and user shell commands. No tool or slash argument toggles protection. OFF is never saved or restored. Other extensions still enforce their own checks.
+
+Pi stores `pi-dcg:check` custom entries containing decisions, rule IDs, severity and optional model usage, cost and duration. The `pi-dcg:settings` entries store AI mode and bridge error handling, not the protection switch. These records do not contain command text, working directories, model responses, or credentials and are not sent to the model. Pi's ordinary session entries can still contain commands. Treat imported session files as sensitive and trust only known sources: restoring a branch can also restore AI review and failure behavior.
+
+Dashboard changes to DCG rules or the default policy affect all clients using that user file. Changing deny to ask can weaken protection. Session preferences are separate from that policy.
+
 ### Recovery and redirection
 
 The terminal keeps up to ten recent policy blocks (including the original command, cwd and ticket) in extension memory. This can include private `!!` commands. It doesn't write a separate history, forward these records to the agent or import records from other dcg clients. `/dcg blocked` displays them locally. Clear them with a reload or session shutdown. Pi and dcg may retain their own history.
@@ -38,9 +46,17 @@ Recovery is a user command, not a tool. It never authorizes the blocked call or 
 
 “Ask every time” weakens the matched rule from blocking to prompting for **every client using that user policy**. It is not limited to Pi, the displayed command or this project. The bridge checks the parsed TOML change, validates an exclusive staging file through dcg and rechecks for drift. It creates a new file without overwriting an existing one or replaces an existing policy by rename. Other editors do not participate in this lock; avoid concurrent edits during a save. Only a regular user file or an identical, plain chezmoi source is supported. It invokes the installed `chezmoi` directly for discovery and targeted apply; trust its configuration and hooks. No project policy is edited. If interrupted after a write, check the grant list or both the source and live policy before retrying. An error is not proof of rollback.
 
-Redirects are **model-visible**. **R** sends the note as part of the denied tool result. `/dcg redirect` sends a user message with command/template expansion disabled. Don't include secrets. Neither feature grants permission, evaluates the note as shell input or automatically replays the original command.
+Redirects are **model-visible**. `/dcg redirect` sends a user message with command/template expansion disabled. Don't include secrets. It does not grant permission, evaluates the note as shell input or automatically replays the original command.
 
 The child receives Pi's environment because dcg policy is intentionally configured through `DCG_*` variables. `pi-dcg` additionally sets `PI_CODING_AGENT=true`, `DCG_NO_SELF_HEAL=1`, and no-color flags for that child. Environment values are never logged or sent over the network by this package.
+
+### Optional Eco review
+
+Only the user settings file can enable review. Project settings cannot opt in. Neither mode changes an `allow` or `deny` decision. The extension does not register an approval tool or write a DCG exception. Automatic approval is confined to [specific commands](README.md#eco-review), trusted projects and exact low or medium severity on terminal agent requests. Command names are not a sandbox: aliases, shell initialization, Git configuration and the executable search path must be trusted. Use `assist` or `off` if those assumptions do not hold.
+
+A review sends the full command, working directory, rule ID, severity, DCG reason and a bounded excerpt of the last user message. Complex commands can also include preceding assistant prose and tool names with completion status. It does not include tool output, thinking, environment dumps or the full transcript. The full agent command goes to the Eco provider without redaction, including any inline credentials. Only optional conversation excerpts are screened for common credential patterns. This screening cannot detect every secret. Leave review off for sensitive work. Provider retention policies apply. The extension stores usage metadata but not the review text.
+
+The model receives untrusted text and no tools. Advice can be wrong or manipulated. The approval panel keeps the escaped command and policy reason separate. The terminal shows neither a progress indicator nor approval controls during the request. The panel opens only after the review finishes or fails, with denial selected by default. Cancelling the turn blocks execution; a late answer cannot authorize it.
 
 ### Local confirmation panel
 

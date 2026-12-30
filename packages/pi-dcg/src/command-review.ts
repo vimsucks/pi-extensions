@@ -1,6 +1,7 @@
 import { DynamicBorder, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 
+import { formatReviewUsage, type AIReviewResult } from "./ai-review.js";
 import { t } from "./i18n.js";
 
 export interface Review {
@@ -9,11 +10,13 @@ export interface Review {
   summary: string;
   severity: string;
   details: string;
+  ruleId?: string;
+  advice?: AIReviewResult;
 }
 
 interface ReviewLine {
   text: string;
-  color: "text" | "muted" | "warning";
+  color: "text" | "muted" | "warning" | "success" | "error" | "dim";
 }
 
 export interface ReviewPage {
@@ -64,12 +67,28 @@ function layout({ review, notice }: ReviewPage, width: number, inDetails: boolea
   const add = (color: ReviewLine["color"], rows: string[]) => {
     for (const text of rows) lines.push({ text, color });
   };
+  // The approval decision and model always use the original, sanitized policy text.
+  const warning = review.ruleId && review.summary && review.details
+    ? t(`rule.${review.ruleId}`, review.summary)
+    : review.summary;
   if (inDetails) {
+    if (warning !== review.summary) add("warning", wrapTextWithAnsi(review.summary, width));
     add("text", wrapTextWithAnsi(review.details, width));
   } else {
+    if (review.advice) {
+      const { recommendation, summary, reasons } = review.advice;
+      const label = recommendation === "allow" ? t("aiAllow", "AI suggests allowing")
+        : recommendation === "deny" ? t("aiDeny", "AI suggests denying") : t("aiReview", "AI suggests review");
+      const color = recommendation === "allow" ? "success" : recommendation === "deny" ? "error" : "warning";
+      add(color, wrapTextWithAnsi(label, width));
+      add("dim", wrapTextWithAnsi(formatReviewUsage(review.advice), width));
+      add("muted", wrapTextWithAnsi(summary, width));
+      for (const reason of reasons) add("muted", wrapTextWithAnsi(`• ${reason}`, width));
+      add("muted", [""]);
+    }
     add("text", wrapLiteral(`${notice ? t("cmd", "Cmd") : t("run", "Run")} ${review.command}`, width));
     add("muted", wrapLiteral(`${t("cwd", "In")}  ${review.cwd}`, width));
-    if (review.summary) add("warning", wrapTextWithAnsi(review.summary, width));
+    if (warning) add("warning", wrapTextWithAnsi(warning, width));
     for (const paragraph of notice?.split("\n") ?? []) {
       add("text", paragraph.startsWith('"') ? wrapLiteral(paragraph, width) : wrapTextWithAnsi(paragraph, width));
     }
@@ -77,12 +96,14 @@ function layout({ review, notice }: ReviewPage, width: number, inDetails: boolea
   return lines;
 }
 
-function actions(width: number, ready: boolean, hasDetails: boolean, redirect: boolean): string {
+function actions(width: number, ready: boolean, hasDetails: boolean): string {
   const approve = ready ? t("yes", "Y approve") : t("last", "Y at end");
   const deny = t("no", "N deny");
-  const labels = [approve, deny, hasDetails ? "D" : "", redirect ? t("steer", "R redirect") : ""];
-  const full = labels.filter(Boolean).join(" ");
-  return visibleWidth(full) <= width ? full : [approve, "N", hasDetails ? "D" : "", redirect ? "R" : ""].join(" ").trim();
+  const full = [approve, deny, ...(hasDetails ? [t("more", "D Details")] : []), t("cancelKey", "Esc Cancel")].join(" · ");
+  const compact = `${approve} · ${deny}${hasDetails ? " · D" : ""} · Esc`;
+  const short = `${approve} ${deny}${hasDetails ? " D" : ""}`;
+  return [full, compact, short].find(label => visibleWidth(label) <= width) ??
+    [approve, "N", ...(hasDetails ? ["D"] : [])].join(" ");
 }
 
 function navigation(width: number, top: number, end: number, total: number): string {
@@ -94,16 +115,14 @@ function navigation(width: number, top: number, end: number, total: number): str
 }
 
 export async function reviewCommand(
-  ctx: ExtensionContext, review: Review, signal: AbortSignal, redirect: boolean,
-): Promise<boolean | "redirect"> {
-  const choices = [t("deny", "Deny"), t("allow", "Allow once")];
-  if (redirect) choices.push(t("redirect", "Deny and redirect"));
+  ctx: ExtensionContext, review: Review, signal: AbortSignal,
+): Promise<boolean> {
   const key = await reviewPanel(ctx, {
-    title: `DCG · ${risk(review.severity)[0]}`, review, choices,
-    keys: redirect ? "yr" : "y",
-    actions: (width, ready) => actions(width, ready, !!review.details, redirect),
+    title: `DCG · ${risk(review.severity)[0]}`, review,
+    choices: [t("deny", "Deny"), t("allow", "Allow once")],
+    keys: "y",
+    actions: (width, ready) => actions(width, ready, !!review.details),
   }, signal);
-  if (key === "r" && redirect) return "redirect";
   return key === "y";
 }
 
@@ -170,12 +189,7 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
         canApprove = !inDetails && end === lines.length;
         const title = inDetails ? `DCG · ${t("details", "Details")}` : page.title;
         const close = page.notice ? t("close", "N close") : t("no", "N deny");
-        let hints = inDetails ? `${t("back", "D back")}  ${close}` : page.actions(inner, canApprove);
-        if (menu) {
-          const details = review.details ? " · " + t("more", "D Details") : "";
-          const full = t("hint", "↑↓ Select · Enter Confirm · Esc Deny") + details;
-          hints = visibleWidth(full) <= inner ? full : t("short", "↑↓ Enter Esc") + details;
-        }
+        const hints = inDetails ? `${t("back", "D back")}  ${close}` : page.actions(inner, canApprove);
         const badge = stripTerminalSequences(truncateToWidth(title, inner - 2, "…"));
         const [, background, foreground] = risk(review.severity);
         const heading = page.choices && !inDetails && background && foreground
@@ -186,11 +200,16 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
           return " " + theme.fg(line.color, text);
         });
         if (scrolling) body.push(" " + theme.fg("muted", navigation(inner, top, end, lines.length)));
+        const labelWidth = Math.max(0, ...choices.map(visibleWidth));
         const options = choices.map((label, index) => {
           const locked = index === 1 && !canApprove;
           const prefix = `${index === selected ? "❯" : " "} ${index + 1}. `;
           const text = prefix + (locked ? t("end", "Read to end") : label);
-          return theme.fg(locked ? "muted" : index === selected ? "accent" : "text", truncateToWidth(text, width, "…"));
+          if (locked) return theme.fg("muted", truncateToWidth(text, width, "…"));
+          const shortcut = index === 0 ? "N" : "Y";
+          const padding = " ".repeat(Math.max(1, Math.min(width - visibleWidth(text) - 1, labelWidth - visibleWidth(label) + 3)));
+          const line = truncateToWidth(text, width - padding.length - 1, "…") + padding + shortcut;
+          return theme.fg(index === 0 ? "error" : "success", line);
         });
         const divider = framed ? border.render(width) : [];
         return [
@@ -213,7 +232,7 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
         if (menu && page.choices) {
           const up = keys.matches(data, "tui.select.up");
           const down = keys.matches(data, "tui.select.down");
-          const number = /^[123]$/.test(data) ? Number(data) - 1 : -1;
+          const number = /^[12]$/.test(data) ? Number(data) - 1 : -1;
           if (up || down || number >= 0) {
             const next = number >= 0 ? number : selected + (up ? -1 : 1);
             if (next >= 0 && next < page.choices.length && (next !== 1 || canApprove)) {
@@ -226,7 +245,6 @@ export function reviewPanel(ctx: ExtensionContext, page: ReviewPage, signal: Abo
           if (keys.matches(data, "tui.select.confirm")) {
             if (selected === 0) return cancel();
             if (selected === 1 && canApprove) return finish("y");
-            if (selected === 2) return finish("r");
             return;
           }
         }

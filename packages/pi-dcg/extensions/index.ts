@@ -8,6 +8,10 @@ import { t } from "../src/i18n.js";
 import { RecentBlocks, redirectInput } from "../src/blocked.js";
 import { DcgRecovery } from "../src/recovery.js";
 import { ConfirmationQueue } from "../src/confirmation-queue.js";
+import { openDashboard, type DashboardState } from "../src/dashboard.js";
+import { addCheck, recordCheck, restoreSessionState, saveDefaults, saveSessionSettings, userDefaults, type CheckRecord, type SessionSettings } from "../src/session-state.js";
+import { validRule } from "../src/user-policy.js";
+import { eligibleForAuto, formatReviewUsage, reviewWithAI } from "../src/ai-review.js";
 import { reviewCommand } from "../src/command-review.js";
 import {
   DcgClient,
@@ -22,6 +26,7 @@ import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const STATUS_KEY = "pi-dcg";
+const OFF_KEY = "pi-dcg:off";
 // Nerd Fonts 3 shield variants carry health without stored theme colors.
 const HEALTH_ICONS = {
   active: "\u{f0565}", // nf-md-shield_check
@@ -106,12 +111,17 @@ function notify(
 function setStatus(
   ctx: ExtensionContext,
   health: Health,
-  config: DcgBridgeConfig,
+  config: SessionSettings,
 ): void {
   if (ctx.mode !== "tui") return;
   try {
+    if (!config.enabled) {
+      ctx.ui.setStatus(STATUS_KEY, undefined);
+      ctx.ui.setStatus(OFF_KEY, ctx.ui.theme.fg("error", `${HEALTH_ICONS.degraded} OFF`));
+      return;
+    }
     if (health === "active") {
-      ctx.ui.setStatus(STATUS_KEY, HEALTH_ICONS.active);
+      ctx.ui.setStatus(STATUS_KEY, `${HEALTH_ICONS.active} ${config.aiReview === "off" ? "manual" : config.aiReview}`);
       return;
     }
     if (health === "degraded") {
@@ -128,6 +138,7 @@ function setStatus(
 function clearStatus(ctx: ExtensionContext): void {
   if (ctx.mode !== "tui") return;
   try {
+    ctx.ui.setStatus(OFF_KEY, undefined);
     ctx.ui.setStatus(STATUS_KEY, undefined);
   } catch {
     // The session is already shutting down.
@@ -142,10 +153,16 @@ export default function piDcg(
 
   const config = dependencies.config ?? loadDcgBridgeConfig();
   const client = dependencies.client ?? new DcgClient(config);
-  const recovery = dependencies.recovery ?? new DcgRecovery(config);
+  const policy = new DcgRecovery(config);
+  const recovery = dependencies.recovery ?? policy;
   const blocks = new RecentBlocks();
   let canRedirect = false;
   const confirmations = new ConfirmationQueue();
+  const defaults = userDefaults(config.onError);
+  let state = restoreSessionState(undefined, defaults);
+  let health: Health = "unknown";
+  let checking = 0;
+  let writeWarning = false;
   const lifetime = new AbortController();
   let version: string | undefined;
   let lastNotifiedError: string | undefined;
@@ -154,20 +171,23 @@ export default function piDcg(
   const markHealthy = (ctx: ExtensionContext, detectedVersion = version): void => {
     version = detectedVersion;
     lastNotifiedError = undefined;
-    setStatus(ctx, "active", config);
+    health = "active";
+    setStatus(ctx, health, state.settings);
   };
 
   const markDegraded = (ctx: ExtensionContext, error: unknown): void => {
     const message = errorMessage(error);
-    setStatus(ctx, "degraded", config);
+    health = "degraded";
+    setStatus(ctx, health, state.settings);
     if (ctx.hasUI && message !== lastNotifiedError) {
       lastNotifiedError = message;
-      const behavior = config.onError === "block" ? t("failBlock", "Commands will be blocked.") : t("failAllow", "Commands will be allowed (fail-open).");
+      const behavior = state.settings.onError === "block" ? t("failBlock", "Commands will be blocked.") : t("failAllow", "Commands will be allowed (fail-open).");
       notify(ctx, `pi-dcg: ${message} ${behavior}`, "warning");
     }
   };
 
-  const guard = async (
+  const evaluate = async (
+    record: CheckRecord,
     command: string,
     cwd: string,
     ctx: ExtensionContext,
@@ -192,19 +212,26 @@ export default function piDcg(
         return cancelled();
       }
       markDegraded(ctx, error);
-      if (config.onError === "block") {
+      record.decision = state.settings.onError === "block" ? "error-blocked" : "error-allowed";
+      if (state.settings.onError === "block") {
         return {
           block: true,
-          reason: `dcg could not evaluate this command: ${errorMessage(error)} Blocking because PI_DCG_ON_ERROR=block. ` +
+          reason: `dcg could not evaluate this command: ${errorMessage(error)} Blocking because the bridge is configured to block on errors. ` +
             "Report the guard failure. Do not retry until it is resolved.",
         };
       }
       return { block: false };
     }
 
-    if (result.decision === "allow") return { block: false };
+    if (result.decision === "allow") {
+      record.decision = "allowed";
+      return { block: false };
+    }
+    if (validRule(result.hook.ruleId)) record.ruleId = result.hook.ruleId;
+    if (["low", "medium", "high", "critical"].includes(result.hook.severity ?? "")) record.severity = result.hook.severity;
     const reason = formatDcgDecision(result);
     if (result.decision === "deny") {
+      record.decision = "blocked";
       if (ctx.mode === "tui" && ctx.hasUI) {
         const saved = blocks.remember(command, cwd, result);
         notify(ctx, saved ? t("blocked", "DCG blocked · /dcg blocked to review") : t("large", "DCG blocked · too large to retain"), "warning");
@@ -216,18 +243,28 @@ export default function piDcg(
     }
 
     if (!ctx.hasUI) {
+      record.decision = "error-blocked";
       return { block: true, reason: `${reason}\n\nNo interactive UI is available to confirm this warning.` };
     }
 
     let approved = false;
-    let redirect: string | undefined;
     try {
       approved = await confirmations.confirm(signal, async () => {
         const review = { command: displayLiteral(command), cwd: displayLiteral(cwd), ...formatDcgReview(result.hook) };
         if (ctx.mode === "tui") {
-          const answer = await reviewCommand(ctx, review, signal, agent);
-          if (answer === "redirect" && agent && !signal.aborted) redirect = await redirectInput(ctx, signal);
-          return answer === true;
+          const mode = state.settings.aiReview;
+          const advice = agent && mode !== "off" && result.decision === "ask"
+            ? await reviewWithAI(ctx, { ...review, command, cwd }, signal, ai => { record.ai = ai; })
+            : undefined;
+          signal.throwIfAborted();
+          // Check the original command and DCG severity, never the model's interpretation.
+          if (mode === "auto" && advice?.recommendation === "allow" &&
+              eligibleForAuto(command, result.hook.severity) && ctx.isProjectTrusted()) {
+            record.decision = "auto-approved";
+            notify(ctx, `${t("aiApproved", "DCG · AI approved")} · ${formatReviewUsage(advice)}`, "info");
+            return true;
+          }
+          return reviewCommand(ctx, { ...review, advice }, signal);
         }
         const message = [
           `Directory: ${review.cwd}\nCommand:\n${review.command}`,
@@ -238,24 +275,61 @@ export default function piDcg(
       });
     } catch {
       if (signal.aborted) return cancelled();
+      record.decision = "error-blocked";
       return { block: true, reason: `${reason}\n\nThe confirmation dialog failed, so the command was blocked.` };
     }
     if (signal.aborted) return cancelled();
-    if (approved) return { block: false };
+    if (approved) {
+      if (record.decision !== "auto-approved") record.decision = "manual-approved";
+      return { block: false };
+    }
+    record.decision = "manual-denied";
     if (agent && ctx.mode === "tui") {
-      canRedirect = !redirect;
-      if (canRedirect) notify(ctx, t("denied", "Denied · /dcg redirect to give the agent other instructions"), "info");
+      canRedirect = true;
+      notify(ctx, t("denied", "Denied · /dcg redirect to give the agent other instructions"), "info");
     }
     return {
       block: true,
-      reason: "User denied this command. It was not approved. Do not retry it or an equivalent without new user instructions." +
-        (redirect ? `\n\nUser redirect: ${redirect}` : ""),
+      reason: "User denied this command. It was not approved. Do not retry it or an equivalent without new user instructions.",
     };
   };
 
+  const guard = async (command: string, cwd: string, ctx: ExtensionContext, signal?: AbortSignal, agent = true): Promise<GuardOutcome> => {
+    if (signal?.aborted || lifetime.signal.aborted) return { block: true, reason: "dcg check was cancelled" };
+    if (!command.trim() || !state.settings.enabled) return { block: false };
+    const current = state;
+    const record: CheckRecord = { decision: "cancelled" };
+    checking++;
+    try {
+      return await evaluate(record, command, cwd, ctx, signal, agent);
+    } finally {
+      checking--;
+      if (current === state && !lifetime.signal.aborted) {
+        if (signal?.aborted) record.decision = "cancelled";
+        addCheck(state, record);
+        try {
+          recordCheck(pi, record);
+        } catch {
+          if (!writeWarning) notify(ctx, t("statsWrite", "DCG could not persist session statistics."), "warning");
+          writeWarning = true;
+        }
+      }
+    }
+  };
+
+  pi.on("session_tree", (_event, ctx) => {
+    const enabled = state.settings.enabled;
+    state = restoreSessionState(ctx, defaults);
+    state.settings.enabled = enabled;
+    blocks.clear();
+    canRedirect = false;
+    setStatus(ctx, health, state.settings);
+  });
+
   pi.on("session_start", async (_event, ctx) => {
+    state = restoreSessionState(ctx, defaults);
     if (!ctx.hasUI) return;
-    setStatus(ctx, "unknown", config);
+    setStatus(ctx, "unknown", state.settings);
     try {
       const probe = await client.probe(ctx.cwd);
       markHealthy(ctx, probe.version);
@@ -361,25 +435,65 @@ export default function piDcg(
   }
 
   pi.registerCommand("dcg", {
-    get description() { return t("desc", "Show DCG status, review blocked commands or redirect after a denial"); },
+    get description() { return t("desc", "Manage DCG protection, AI review and rules, and inspect session statistics"); },
     getArgumentCompletions: prefix => ["blocked", "redirect"]
       .filter(value => value.startsWith(prefix)).map(value => ({ value, label: value })),
     handler: async (args, ctx) => {
       const action = args.trim();
-      if (action === "blocked" || action === "redirect") {
+      if (action === "blocked" || action === "redirect" || (!action && ctx.mode === "tui" && ctx.hasUI)) {
         if (!ctx.hasUI || ctx.mode !== "tui") return notify(ctx, t("terminal", "This action requires the Pi terminal."), "warning");
         const turn = ctx.signal;
         const signal = turn ? AbortSignal.any([turn, lifetime.signal]) : lifetime.signal;
         try {
           await confirmations.run(signal, async () => {
-            if (action === "blocked") return blocks.open(ctx, recovery, signal);
-            if (!canRedirect) return notify(ctx, t("missing", "No denied agent request to redirect."), "info");
-            const note = await redirectInput(ctx, signal);
-            if (!note || signal.aborted) return;
-            pi.sendUserMessage(`Instead of the last denied command: ${note}`, {
-              deliverAs: "steer", expandPromptTemplates: false,
-            });
-            canRedirect = false;
+            const blocked = () => blocks.open(ctx, recovery, signal);
+            const redirect = async () => {
+              if (!canRedirect) return notify(ctx, t("missing", "No denied agent request to redirect."), "info");
+              const note = await redirectInput(ctx, signal);
+              if (!note || signal.aborted) return;
+              pi.sendUserMessage(`Instead of the last denied command: ${note}`, {
+                deliverAs: "steer", expandPromptTemplates: false,
+              });
+              canRedirect = false;
+            };
+            if (action === "blocked") return blocked();
+            if (action === "redirect") return redirect();
+            const current = state;
+            const canChange = () => !signal.aborted && state === current && ctx.isIdle() && ctx.isProjectTrusted() && checking === 0;
+            const dashboard: DashboardState = {
+              ...state, signal, recovery: policy, guardUserBash: config.guardUserBash,
+              get version() { return version; },
+              get healthy() { return health === "active"; },
+              get recent() { return blocks.count; },
+              get canRedirect() { return canRedirect; },
+              canChange, blocked, redirect,
+              protect(enabled) {
+                if (!canChange()) return;
+                state.settings.enabled = enabled;
+                if (enabled) ctx.ui.setStatus(OFF_KEY, undefined);
+                setStatus(ctx, health, state.settings);
+              },
+              update(settings) {
+                if (!canChange()) return;
+                saveSessionSettings(pi, settings);
+                Object.assign(state.settings, settings);
+                setStatus(ctx, health, state.settings);
+              },
+              save() {
+                if (!canChange()) return;
+                saveDefaults(state.settings);
+              },
+              async refresh() {
+                try {
+                  const probe = await client.probe(ctx.cwd, signal);
+                  if (!signal.aborted) markHealthy(ctx, probe.version);
+                } catch (error) {
+                  if (!signal.aborted) markDegraded(ctx, error);
+                }
+              },
+            };
+            await dashboard.refresh();
+            if (!signal.aborted) await openDashboard(ctx, dashboard);
           });
         } catch {
           if (!signal.aborted) notify(ctx, t("failed", "DCG could not complete the request."), "warning");
@@ -403,7 +517,7 @@ export default function piDcg(
             `${t("binary", "Binary")}: ${config.binary}`,
             `${t("version", "Version")}: ${probe.version}`,
             `${t("coverage", "Coverage")}: ${coverage}`,
-            `${t("errors", "Bridge errors")}: ${config.onError}`,
+            `${t("errors", "Bridge errors")}: ${state.settings.onError}`,
           ].join("\n"),
           "info",
         );

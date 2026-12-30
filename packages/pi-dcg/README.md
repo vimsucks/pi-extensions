@@ -32,17 +32,28 @@ The TUI footer uses palette-neutral shield icons, with the configured
 colors from an old theme. RPC confirmations and notifications remain separate
 from this terminal-only status.
 
+### Session dashboard
+
+Open `/dcg` in the terminal. Use Up/Down or j/k to move, Space or Page Down to scroll, Enter to select, and Esc to return. The panel shows the bridge version, health, coverage, available Eco model, branch statistics and recent policy blocks. Use **Check DCG again** to retry the health probe. RPC clients retain the text status report.
+
+- **Command protection** starts on. Only an idle, trusted terminal session can disable it after a separate confirmation. OFF skips the DCG hook and AI review, including for user shell commands. Re-enable it in the same panel. Reloading, starting or resuming a session, or forking restores protection.
+- **AI review** and **Bridge errors** follow the current session branch. Manual means DCG still checks commands without consulting AI. Save as defaults writes only `piDcg.aiReview` and `piDcg.onError` in your user settings. An explicit `PI_DCG_ON_ERROR` takes precedence over the saved default. Branch settings take precedence over defaults.
+- **Rules and policy** shows enabled packs, the default policy, rule overrides and rules encountered on this branch. Choose `ask` or `deny` for the default or an individual rule. Confirm the change separately. This edits your DCG user policy across clients and projects, not a Pi session default. The panel does not toggle packs or run blocked commands.
+- **Recent blocks** and **Send guidance after denial** use the same flows as `/dcg blocked` and `/dcg redirect`.
+
+Counts cover checks made since this version was installed, not successful command executions. The panel counts AI attempts, including failed requests. Token and estimated cost totals exclude unreported amounts, marked with an asterisk. Cache hit rate uses the total cache reads divided by total input. Pi restores counters from the current branch on resume and tree navigation. Forks inherit only their shared history. Temporary sessions have no persistent file.
+
 ### Footer icons
 
 | Display | State | Nerd Font glyph |
 | --- | --- | --- |
-| 󰕥 | DCG is available | `nf-md-shield_check` (`U+F0565`) |
+| 󰕥 auto / assist / manual | DCG is available; the label shows the selected AI mode | `nf-md-shield_check` (`U+F0565`) |
 | 󰶚 | Startup health probe is pending | `nf-md-shield_search` (`U+F0D9A`) |
+| 󰦞 OFF | Command protection is disabled in this session | `nf-md-shield_off` (`U+F099E`) |
 | 󰦞 fail-open | DCG is unavailable; bridge failures allow commands | `nf-md-shield_off` (`U+F099E`) |
 | 󰦞 blocking | DCG is unavailable; bridge failures block commands | `nf-md-shield_off` (`U+F099E`) |
 
-Icons are the only display for healthy/checking states; the version remains
-available through `/dcg`. Degraded states always retain the failure policy in
+The version remains available through `/dcg`. Degraded states always retain the failure policy in
 text, rather than relying on shape or color alone. Health is not a guarantee
 that a specific command is safe or that dcg provides a sandbox.
 
@@ -89,23 +100,49 @@ For `exec_command`, DCG canonicalizes `workdir`, checks `cmd` there, and seals a
 | --- | --- |
 | Empty stdout / explicit `allow` | Execute the command |
 | `permissionDecision: "deny"` | Block and show bounded rule/remediation details |
-| `permissionDecision: "ask"` | Show the directory and escaped command for confirmation. Block without a UI. |
+| `permissionDecision: "ask"` | Request confirmation, subject to the optional [Eco review](#eco-review) for agent commands. Block without a UI. |
 | Bridge failure | Allow by default, warning when UI is available; configurable to block |
 
 Hard denials stop the original call without prompting. The agent sees a policy block, the reason and any safer alternative, not a redemption code. A user denial tells the agent not to retry an equivalent command without new instructions. Cancellation tells it to stop. A guard failure in blocking mode asks it to report the problem instead of trying again.
 
 DCG confirmation dialogs run one at a time per extension instance, so parallel bash calls cannot replace each other's DCG prompt. Policy checks and allowed commands remain concurrent. Turn cancellation dismisses the active confirmation and blocks queued confirmations; runtime shutdown, including reload or session replacement, also cancels pending checks and confirmations. Cancellation blocks even with `PI_DCG_ON_ERROR=allow`, and a late dialog response cannot approve a cancelled call.
 
+### Eco review
+
+AI review is off by default. Use `/dcg` to change it for this branch or add this field to your **user** `~/.pi/agent/settings.json` and run `/reload`:
+
+```json
+{ "piDcg": { "aiReview": "auto" } }
+```
+
+- `off`: keep the existing approval panel. No model request.
+- `assist`: wait silently for the Eco model, then show the result in the approval panel. You decide.
+- `auto`: for a trusted project, an exact local read on the list below with a **low** or **medium** DCG severity can proceed only if the Eco model also recommends `allow`. Otherwise you decide. Eligible approvals show a notification without opening a panel.
+
+The complete list is `pwd`, `pwd -P`, `ls`, `ls -a`, `ls -l`, `ls -al`, `ls -la`, `git status`, `git status -s`, `git status -sb`, `git status --short`, `git branch --show-current`, `git rev-parse HEAD` and `git rev-parse --show-toplevel`. Extra whitespace, flags, paths, pipelines, redirects and shell substitutions do not match. These commands normally pass DCG directly and then **no review is requested**. High, critical and unknown severity always require manual confirmation for `ask`.
+
+Only agent `ask` decisions in the terminal can start a review. DCG `allow` and `deny`, user `!` and `!!`, RPC, headless sessions and untrusted projects never request one. The latest `model-profile` entry on the current branch must name an available Eco chat model on the session provider. There is no fallback to Sport or another provider.
+
+Review uses one tool-free request with the lowest supported reasoning level, a conservative 4,096-token input budget, a 512-token output request and an eight-second deadline. Unknown or zero rates and a maximum estimated token cost above USD 0.001 skip review. Rates come from the provider catalog, not an invoice. Provider overhead, billing and cancellation can vary. Failure, timeout or invalid output returns control to you without an extension retry.
+
+**Privacy:** Review sends the unredacted agent command (including any inline credentials), directory, policy context and limited recent conversation to the Eco provider. Read [what is sent](SECURITY.md#optional-eco-review) before enabling it.
+
+Reviews run without a progress indicator. Interrupting the turn cancels the review and blocks execution. On timeout or failure the normal approval panel opens without advice.
+
+The approval panel and automatic approval notification show the model, total input tokens (↑), output tokens (↓) and cache hit rate. Total input includes cache reads and writes. The hit rate is the share of total input read from cache. Output already includes reasoning. Missing usage is shown as —.
+
 ### Review a command
 
-The full-width panel opens at the bottom of the terminal. It shows the reported severity, escaped command, working directory and reason. It starts on **Deny**. Use Up/Down or a number to select an action, then Enter to confirm. **Allow once** applies to this request only. **Deny and redirect** is available for agent requests.
+The full-width panel opens at the bottom of the terminal. It shows the reported severity, escaped command, working directory and reason. It starts on **Deny**. Use Up/Down or a number to select an action, then Enter to confirm. **Allow once** applies to this request only.
 
-- **Esc** or **N** denies. **R** denies and asks for guidance on an agent request.
+- **Esc** or **N** denies immediately. Use `/dcg redirect` afterward to provide guidance.
 - **Space** or Page Down advances. **B** or Page Up goes back. **D** toggles details.
 - **Y** approves only when the last page of the command is visible, never while viewing details.
 - Below 10 rows, use the compact controls: arrows scroll and **Y** approves on the final page. Below 16 columns or 4 rows, enlarge the terminal before approving.
 
-The picker uses the language selected with `/languages` when available. Policy text and command arguments stay in their original language.
+The picker uses the language selected with `/languages`. In Chinese, known rule IDs get a short local explanation. Press **D** to see the original warning with authorization data redacted. Unknown rules retain the original warning. Command arguments are never translated.
+
+The Eco reviewer is asked for one sentence about the actual effect and zero to two additional, non-redundant risks. The local checks for automatic approval do not depend on the wording of that explanation.
 
 RPC extension UI receives the full warning in one confirmation. Print/JSON sessions without UI block `ask` decisions. RPC **agent tool calls** are distinct from the excluded RPC control-channel `bash` command.
 
@@ -113,7 +150,7 @@ Run `/dcg` to probe the binary and show the active bridge configuration.
 
 ### After a denial
 
-**You chose No:** use `/dcg redirect` in the terminal after denying an agent request, including from a remote terminal. Your note goes to Pi as a user message. It steers the current turn or starts a new one if Pi is idle. The extension doesn't resend the command. Neither redirect path applies to `!` or `!!`.
+**You chose No:** use `/dcg redirect` in the terminal after denying an agent request, including from a remote terminal. Your note goes to Pi as a user message. It steers the current turn or starts a new one if Pi is idle. The extension doesn't resend the command. Redirection does not apply to `!` or `!!`.
 
 **Policy blocked the command:** open `/dcg blocked` in the terminal. The newest block comes first. Press **M** for another block, **D** for details or **N**/**Esc** to leave it blocked. Available actions depend on the information dcg returned:
 

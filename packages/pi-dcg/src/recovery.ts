@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { DcgBridgeConfig } from "./config.js";
 import { executeProcess, processEnvironment, type ProcessExecutor } from "./dcg-client.js";
-import { preparePolicy, validRule } from "./user-policy.js";
+import { preparePolicy, validRule, type PolicyConfig, type PolicyMode } from "./user-policy.js";
 import { displayLiteral } from "./protocol.js";
 
 export interface Block {
@@ -37,22 +37,37 @@ export class DcgRecovery {
     private readonly execute: ProcessExecutor = executeProcess,
   ) {}
 
-  async prepare(action: "once" | "policy", block: Block, signal: AbortSignal): Promise<Change> {
+  private runner(cwd: string, signal: AbortSignal) {
     const { binary, timeoutMs, maxOutputBytes } = this.config;
     const env = processEnvironment(this.environment);
     const run = async (command: string, args: string[], configFile?: string) => {
       signal.throwIfAborted();
       const result = await this.execute({
-        command, args, cwd: block.cwd, timeoutMs, maxOutputBytes, signal,
+        command, args, cwd, timeoutMs, maxOutputBytes, signal,
         env: configFile ? { ...env, DCG_CONFIG: configFile } : env,
       });
       if (result.exitCode !== 0) throw new Error("DCG recovery request failed");
       return result.stdout;
     };
+    const readConfig = async (path?: string): Promise<PolicyConfig> =>
+      JSON.parse(await run(binary, ["config", "--format", "json"], path));
+    return { run, readConfig, env, binary };
+  }
+
+  readPolicy(cwd: string, signal: AbortSignal) {
+    return this.runner(cwd, signal).readConfig();
+  }
+
+  prepareSetting(cwd: string, rule: string | undefined, mode: PolicyMode, signal: AbortSignal) {
+    const { run, readConfig, env } = this.runner(cwd, signal);
+    return preparePolicy(rule, env, readConfig, args => run("chezmoi", args), signal, mode);
+  }
+
+  async prepare(action: "once" | "policy", block: Block, signal: AbortSignal): Promise<Change> {
     if (action === "policy" && validRule(block.rule)) {
-      const readConfig = async (path?: string) => JSON.parse(await run(binary, ["config", "--format", "json"], path));
-      return preparePolicy(block.rule, env, readConfig, args => run("chezmoi", args), signal);
+      return this.prepareSetting(block.cwd, block.rule, "ask", signal);
     }
+    const { run, binary } = this.runner(block.cwd, signal);
     if (action !== "once" || !hasTicket(block)) throw new Error("Missing DCG ticket");
     const { code, hash, command, cwd } = block;
     const request = async (expected?: { path: string; kind: string }) => {

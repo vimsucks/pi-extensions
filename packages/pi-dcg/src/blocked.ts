@@ -39,6 +39,8 @@ function hints(width: number, labels: string[]): string {
 export class RecentBlocks {
   private items: RecentBlock[] = [];
 
+  get count() { return this.items.length; }
+
   clear() { this.items = []; }
 
   remember(command: string, cwd: string, { hook }: Warning): boolean {

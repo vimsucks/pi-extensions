@@ -25,6 +25,7 @@ function makePi() {
   return {
     handlers,
     commands,
+    appendEntry() {},
     getAllTools: () => [],
     on(event, handler) {
       const eventHandlers = handlers.get(event) ?? [];
@@ -431,7 +432,7 @@ test("fails open visibly by default and can fail closed", async () => {
   const closedContext = makeContext({ hasUI: true });
   const closed = await closedPi.handlers.get("tool_call")[0](bashEvent(), closedContext);
   assert.equal(closed.block, true);
-  assert.match(closed.reason, /PI_DCG_ON_ERROR=block/);
+  assert.match(closed.reason, /configured to block on errors/);
   assert.equal(closedContext.statuses.at(-1).value, "\u{f099e} blocking");
 });
 
@@ -500,12 +501,15 @@ test("probes on UI session start, exposes diagnostics, and clears status", async
 
   await pi.handlers.get("session_start")[0]({ type: "session_start", reason: "startup" }, context);
   assert.deepEqual(client.probes, ["/work/project"]);
-  assert.deepEqual(context.statuses.map(status => status.value), ["\u{f0d9a}", "\u{f0565}"]);
+  assert.equal(context.statuses[0].value, "\u{f0d9a}");
+  assert.match(context.statuses.at(-1).value, /^\u{f0565} (manual|auto|assist)$/u);
 
+  context.mode = "rpc";
   await pi.commands.get("dcg").handler("", context);
   assert.match(context.notifications.at(-1).message, /Version: 0\.6\.8/);
   assert.match(context.notifications.at(-1).message, /Coverage: agent bash\/exec_command and user !\/!! commands \(RPC bash excluded\)/);
 
+  context.mode = "tui";
   await pi.handlers.get("session_shutdown")[0]({ type: "session_shutdown", reason: "quit" }, context);
   assert.equal(context.statuses.at(-1).value, undefined);
 });

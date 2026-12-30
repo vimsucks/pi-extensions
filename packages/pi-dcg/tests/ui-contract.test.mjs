@@ -63,22 +63,44 @@ function selectorHarness(t, Engine = TuiMainScreen) {
   };
 }
 
-test("R denies and sends guidance in the blocked result, without a new turn", { timeout: 5000 }, async t => {
+test("real Pi /dcg opens the dashboard and shows a persisted decision without the command", { timeout: 5000 }, async t => {
   const ui = selectorHarness(t);
-  const h = await fixture(t, {
-    mode: "on", uiMode: "tui", decision: "ask",
-    uiContext: { ...ui.uiContext, input: async () => "Show a preview instead." },
-  });
-  const pending = h.run("bash", { command: SPACED_COMMAND });
-  const panel = await ui.opened(0);
-  assert.match(stripVTControlCharacters(panel.render(56).join("\n")), /3\. Deny and redirect/);
-  ui.terminal.input("r");
-  const result = await pending;
+  const h = await fixture(t, { mode: "on", uiMode: "tui", decision: "deny", uiContext: ui.uiContext });
+  const result = await h.run("bash", { command: COMMAND });
   assert.equal(result.isError, true);
-  assert.match(textOf(result), /User denied.*Do not retry/);
-  assert.match(textOf(result), /User redirect: Show a preview instead\./);
-  assert.equal(h.session.messages.filter(m => m.role === "user").length, 1);
+  const entries = h.sessionManager.getBranch().filter(entry => entry.customType === "pi-dcg:check");
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].data.decision, "blocked");
+  assert.ok(!JSON.stringify(entries).includes(COMMAND));
+  const opening = h.session.prompt("/dcg");
+  const panel = await ui.opened(0);
+  const view = stripVTControlCharacters(panel.render(44).join("\n"));
+  assert.match(view, /Command protection/);
+  assert.match(view, /Policy denied +1/);
+  ui.terminal.input("\x1b");
+  await opening;
+  assert.equal(ui.visible(), undefined);
   assert.equal(h.executed.length, 0);
+});
+
+test("Y and N act immediately; R and 3 do not redirect or decide", { timeout: 5000 }, async t => {
+  const ui = selectorHarness(t);
+  const h = await fixture(t, { mode: "on", uiMode: "tui", decision: "ask", uiContext: ui.uiContext });
+  for (const [index, key] of ["n", "N", "y", "Y"].entries()) {
+    const pending = h.run("bash", { command: SPACED_COMMAND });
+    const panel = await ui.opened(index);
+    const view = stripVTControlCharacters(panel.render(56).join("\n"));
+    assert.match(view, /1\. Deny +N/);
+    assert.match(view, /2\. Allow once +Y/);
+    assert.doesNotMatch(view, /redirect|3\. Deny/);
+    ui.terminal.input("r");
+    ui.terminal.input("3");
+    await tick();
+    assert.equal(ui.visible(), panel);
+    ui.terminal.input(key);
+    assert.equal(!!(await pending).isError, key.toLowerCase() === "n");
+  }
+  assert.equal(h.executed.length, 2);
 });
 
 for (const [action, key, save] of [["once", "o", "g"], ["policy", "p", "s"]]) {
@@ -173,9 +195,9 @@ for (const Engine of [TuiMainScreen, TuiAltScreen]) {
     assert.ok(first.includes(COMMAND));
     assert.match(first, /Check the "target"\./);
     assert.match(first, /Review first\./);
-    assert.match(first, /Y approve.*N deny.*D R redirect/);
+    assert.match(first, /Y approve.*N deny.*D/);
     assert.doesNotMatch(first, /Extra context|\\n|\\u001b|bold|Reason:|redundant|allow-once|hidden/);
-    assert.match(stripVTControlCharacters(terminal.output), /Y approve.*N deny.*D R redirect/);
+    assert.match(stripVTControlCharacters(terminal.output), /Y approve.*N deny.*D/);
     terminal.input("d");
     const details = view();
     assert.match(details, /example:review/);
@@ -194,6 +216,43 @@ for (const Engine of [TuiMainScreen, TuiAltScreen]) {
     await pending;
     assert.deepEqual(h.executed.map(call => call.command), [COMMAND]);
     assert.equal(ui.visible(), undefined);
+  });
+}
+
+for (const [locale, ruleId, translated] of [
+  ["zh", "core.filesystem:redirect-truncate-dynamic-path", true],
+  ["zh", "other:redirect-truncate-dynamic-path", false],
+  ["zh", undefined, false],
+  ["en", "core.filesystem:redirect-truncate-dynamic-path", false],
+]) {
+  test(`warning language: ${locale} ${ruleId ?? "no rule"}`, { timeout: 5000 }, async t => {
+    applyLocale(locale);
+    t.after(() => applyLocale("en"));
+    const ui = selectorHarness(t);
+    const h = await fixture(t, {
+      mode: "on", uiMode: "tui", uiContext: ui.uiContext,
+      process: () => hookResponse("ask", {
+        severity: "high", ruleId, permissionDecisionReason: "Reason: Original warning. 123456", allowOnceCode: "123456",
+      }),
+    });
+    const pending = h.run("bash", { command: COMMAND });
+    const panel = await ui.opened(0);
+    const view = () => stripVTControlCharacters(panel.render(48).join("\n"));
+    const first = view();
+    assert.equal(first.includes("动态路径重定向可能覆盖敏感文件"), translated);
+    assert.equal(first.includes("Original warning."), !translated);
+    assert.doesNotMatch(first, /123456/);
+    if (translated) {
+      ui.terminal.input("d");
+      const details = view();
+      assert.match(details, /Original warning\./);
+      assert.doesNotMatch(details, /123456/);
+      ui.terminal.input("y");
+      assert.equal(ui.visible(), panel);
+    }
+    ui.terminal.input("n");
+    assert.equal((await pending).isError, true);
+    assert.equal(h.executed.length, 0);
   });
 }
 
@@ -238,7 +297,7 @@ test("short reviews default to denial and require an explicit selection to appro
     const rows = view().split("\n");
     assert.equal(rows[0], "─".repeat(40));
     assert.equal(rows.at(-3), "─".repeat(40));
-    assert.match(rows.at(-1), /Enter/);
+    assert.match(rows.at(-1), /Y approve.*N deny.*D.*Esc/);
     assert.doesNotMatch(view(), /[╭╮│╰╯]/);
     assert.match(view(), /DCG · Critical/);
     assert.match(view(), /❯ 1\. Deny/);
