@@ -11,7 +11,7 @@ import { ConfirmationQueue } from "../src/confirmation-queue.js";
 import { openDashboard, type DashboardState } from "../src/dashboard.js";
 import { addCheck, recordCheck, restoreSessionState, saveDefaults, saveSessionSettings, userDefaults, type CheckRecord, type SessionSettings } from "../src/session-state.js";
 import { validRule } from "../src/user-policy.js";
-import { registerModelTask } from "@henryqw/pi-task-models";
+import { registerModelTask } from "@hcflabs/pi-task-models";
 import { eligibleForAuto, formatReviewUsage, reviewTask, reviewWithAI } from "../src/ai-review.js";
 import { reviewCommand } from "../src/command-review.js";
 import {

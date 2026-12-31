@@ -109,6 +109,8 @@ DCG confirmation dialogs run one at a time per extension instance, so parallel b
 
 ### AI review
 
+Use Pi 1.12 or later. Install `npm:@hcflabs/pi-task-models` and configure `fast` in `/task-models`. Check the `pi-dcg/review` assignment with `/task-models status`. DCG resolves a physical model through the HCF Labs SDK before checking its provider and price. It does not use the virtual model retry mechanism.
+
 AI review is off by default. Use `/dcg` to change it for this branch or add this field to your **user** `~/.pi/agent/settings.json` and run `/reload`:
 
 ```json

@@ -31,20 +31,17 @@ Install `npm:@juicesharp/rpiv-i18n` as a Pi extension for `/languages`. Select C
 - [pi-dcg](packages/pi-dcg/README.md): review shell commands in a terminal menu, with optional [AI advice and limited automatic approval](packages/pi-dcg/README.md#ai-review). Based on [jvm/pi-mono at pi-dcg 0.5.1](https://github.com/jvm/pi-mono/tree/f1087d2595a5b9cf224421191289134e83561f9f/packages/pi-dcg) under its [MIT license](packages/pi-dcg/LICENSE).
 
 - [Copy code](#copy-code): search and copy code blocks from assistant replies.
-- [Task Models bridge](#task-models-bridge): use configured Task Models profiles as Pi virtual models.
 - [pi-goon](packages/pi-goon/README.md): continue a session without a new model prompt.
 - [pi-user-message-box](packages/pi-user-message-box/README.md): render user messages in a bordered box.
 - [pi-inline-skills](packages/pi-inline-skills/README.md): invoke skills with inline mentions.
 
 The last three extensions were migrated from their respective standalone repositories. Those archived repositories retain their original commit histories. Their individual licenses and attribution notices remain in `packages/`.
 
-## Task Models bridge
+## Task Models
 
-Install `npm:@henryqw/pi-task-models` in Pi to manage profiles with `/task-models`. The bridge registers only configured profiles as `task/fast`, `task/balanced`, `task/frontier`, `task/ultra` or `task/fav`. Select an alias in `/model` or use it in an extension that supports Pi virtual models. Run `/reload` after adding or deleting a profile.
+Install `npm:@hcflabs/pi-task-models` in Pi 1.12 or newer to configure profiles with `/task-models`. HCF Labs registers the virtual models itself. Do not load a second alias provider or the HenryQW extension alongside it. Use physical models for each profile.
 
-New turns and direct requests read the current shared profile. Each profile supplies the physical model and thinking level. Only an explicitly configured fallback is considered. Tool continuations and retries stay on the previous physical route if it remains available. Missing or unusable routes fail instead of using the main model.
-
-The runtime making the request must load the bridge and the physical provider. A parent session's virtual models are not automatically inherited by separate runtimes. The bridge honors Pi's scoped models, rejects virtual targets and does not modify other extensions' settings. An external tool's own model allowlist may only check the alias, not the route behind it. Verify its policy before allowing an alias.
+For child runtimes that do not inherit virtual models, load the HCF Labs `extensions/task-profile-models.ts` entry point. The SDK exports its path as `TASK_PROFILE_MODELS_EXTENSION`. Virtual routes can use physical models outside the session's model scope. Check your provider and fallback choices before enabling them.
 
 ## Copy code
 

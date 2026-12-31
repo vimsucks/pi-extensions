@@ -1,5 +1,5 @@
 import type { AIUsage } from "./session-state.js";
-import { resolveConfiguredTaskRoute, type ModelTask, type ResolvedTaskRoute } from "@henryqw/pi-task-models";
+import { resolveConfiguredTaskRoute, type ModelTask, type ResolvedTaskRoute } from "@hcflabs/pi-task-models";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Review } from "./command-review.js";
 import { getActiveLocale, t } from "./i18n.js";

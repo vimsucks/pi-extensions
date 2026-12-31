@@ -52,16 +52,16 @@
     "pack:dry-run": "npm pack --dry-run"
   },
   "peerDependencies": {
-    "@earendil-works/pi-ai": "*",
-    "@earendil-works/pi-coding-agent": "*",
-    "@earendil-works/pi-tui": "*"
+    "@earendil-works/pi-ai": "^1.12.0",
+    "@earendil-works/pi-coding-agent": "^1.12.0",
+    "@earendil-works/pi-tui": "^1.12.0"
   },
   "devDependencies": {
     "@juicesharp/rpiv-i18n": "2.16.0",
-    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-ai": "1.12.0",
     "pi-processes": "0.5.1",
-    "@earendil-works/pi-coding-agent": "1.10.0",
-    "@earendil-works/pi-tui": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.12.0",
+    "@earendil-works/pi-tui": "1.12.0",
     "@types/node": "^26.6.3",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
@@ -73,7 +73,7 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
-    "@henryqw/pi-task-models": "11.2.0",
+    "@hcflabs/pi-task-models": "9.7.0",
     "@mocito/install-telemetry": "0.1.1",
     "smol-toml": "1.9.1"
   }

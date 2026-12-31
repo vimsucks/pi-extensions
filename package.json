@@ -6,14 +6,13 @@
     "extensions": [
       "./packages/pi-dcg/index.ts",
       "./extensions/copy-code/index.ts",
-      "./extensions/task-models-bridge/index.ts",
       "./packages/pi-goon/goon.ts",
       "./packages/pi-user-message-box/src/index.ts",
       "./packages/pi-inline-skills/extensions/index.ts"
     ]
   },
   "dependencies": {
-    "@henryqw/pi-task-models": "11.2.0",
+    "@hcflabs/pi-task-models": "9.7.0",
     "@mocito/install-telemetry": "0.1.1",
     "smol-toml": "1.9.1"
   },
