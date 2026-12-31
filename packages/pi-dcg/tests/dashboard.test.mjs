@@ -29,6 +29,7 @@ function fixture(t) {
   const handlers = new Map(), statuses = new Map(), choices = [], panels = [], notices = [];
   let checks = 0;
   const pi = {
+    events: { on() {} },
     on: (event, handler) => handlers.set(event, handler), getAllTools: () => [],
     registerCommand: (name, spec) => handlers.set(name, spec.handler),
     appendEntry: (type, data) => session.appendCustomEntry(type, data),
@@ -123,6 +124,7 @@ test("reload and resume restore preferences and totals, never the temporary OFF 
   assert.equal(h.statuses.size, 0);
   const handlers = new Map();
   const pi = {
+    events: { on() {} },
     on: (name, fn) => handlers.set(name, fn), registerCommand: (name, spec) => handlers.set(name, spec.handler),
     appendEntry: (type, data) => h.session.appendCustomEntry(type, data), getAllTools: () => [],
   };

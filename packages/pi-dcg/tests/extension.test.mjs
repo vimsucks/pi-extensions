@@ -25,6 +25,7 @@ function makePi() {
   return {
     handlers,
     commands,
+    events: { on() {} },
     appendEntry() {},
     getAllTools: () => [],
     on(event, handler) {

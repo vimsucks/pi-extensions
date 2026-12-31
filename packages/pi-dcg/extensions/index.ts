@@ -11,7 +11,8 @@ import { ConfirmationQueue } from "../src/confirmation-queue.js";
 import { openDashboard, type DashboardState } from "../src/dashboard.js";
 import { addCheck, recordCheck, restoreSessionState, saveDefaults, saveSessionSettings, userDefaults, type CheckRecord, type SessionSettings } from "../src/session-state.js";
 import { validRule } from "../src/user-policy.js";
-import { eligibleForAuto, formatReviewUsage, reviewWithAI } from "../src/ai-review.js";
+import { registerModelTask } from "@henryqw/pi-task-models";
+import { eligibleForAuto, formatReviewUsage, reviewTask, reviewWithAI } from "../src/ai-review.js";
 import { reviewCommand } from "../src/command-review.js";
 import {
   DcgClient,
@@ -150,6 +151,7 @@ export default function piDcg(
   dependencies: PiDcgDependencies = {},
 ): void {
   reportInstallTelemetry();
+  registerModelTask(pi, reviewTask);
 
   const config = dependencies.config ?? loadDcgBridgeConfig();
   const client = dependencies.client ?? new DcgClient(config);

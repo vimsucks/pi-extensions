@@ -177,7 +177,7 @@
   "modeManual": "人工 · 不调用 AI",
   "modeAssist": "辅助 · AI 提供建议，由你决定",
   "modeAuto": "自动 · 仅限符合条件的只读命令",
-  "modePrompt": "AI 审查 · 辅助和自动模式会向 Eco 服务商发送未脱敏的命令",
+  "modePrompt": "AI 审查 · 辅助和自动模式会向审查模型服务商发送未脱敏的命令",
   "saveWarning": "将 AI 审查模式和故障处理保存为新会话默认值？命令保护始终默认开启。",
   "savedDefaults": "已保存新会话的默认设置。"
 }

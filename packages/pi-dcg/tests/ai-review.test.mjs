@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,7 +12,7 @@ import piDcg from "../extensions/index.ts";
 process.env.CI = "1";
 applyLocale("en");
 const answer = { recommendation: "allow", summary: "Read the current directory.", reasons: ["No writes."] };
-const eco = { provider: "fixture", id: "eco", cost: { input: 0.1, output: 0.5 }, reasoning: true,
+const eco = { input: ["text"], api: "openai-responses", provider: "fixture", id: "eco", cost: { input: 0.1, output: 0.5 }, reasoning: true,
   thinkingLevelMap: { off: null, minimal: null, low: "low" } };
 
 function fixture(t, { decision = "ask", severity = "medium", mode = "auto", model = eco,
@@ -26,23 +26,27 @@ function fixture(t, { decision = "ask", severity = "medium", mode = "auto", mode
     rmSync(dir, { recursive: true, force: true });
   });
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ piDcg: { aiReview: mode } }));
+  const configDir = join(dir, "config", "pi-task-models");
+  mkdirSync(configDir, { recursive: true });
+  const setProfiles = (profiles, tasks = {}) =>
+    writeFileSync(join(configDir, "config.json"), JSON.stringify({ profiles, tasks }));
+  if (profile) setProfiles({ fast: { primary: { model: profile, thinkingLevel: "low" } } });
   const handlers = new Map();
   const entries = [];
-  const pi = { appendEntry: (type, data) => entries.push({ type, data }), on: (event, fn) => handlers.set(event, fn), registerCommand() {}, getAllTools: () => [] };
+  const pi = { events: { on: (event, fn) => handlers.set(event, fn) }, appendEntry: (type, data) => entries.push({ type, data }), on: (event, fn) => handlers.set(event, fn), registerCommand() {}, getAllTools: () => [] };
   const calls = [], notifications = [], panels = [];
   const controller = new AbortController();
   const widgets = [];
   const setWidget = (...args) => widgets.push(args);
   const ctx = {
-    cwd: "/work/review", hasUI: true, mode: "tui", signal: controller.signal,
+    scopedModels: [], cwd: "/work/review", hasUI: true, mode: "tui", signal: controller.signal,
     isProjectTrusted: () => true, model: { provider: "fixture", id: "astra" },
     sessionManager: { getBranch: () => [
-      { type: "custom", customType: "model-profile", data: { sport: "fixture/astra", eco: profile } },
       { type: "message", message: { role: "user", content: "Check the working directory" } },
       { type: "message", message: { role: "toolResult", toolName: "read", content: [{ type: "text", text: "PRIVATE_OUTPUT" }] } },
     ] },
     modelRegistry: {
-      find: (p, id) => p === model.provider && id === model.id ? model : undefined,
+      getAvailable: () => [model],
       hasConfiguredAuth: () => true,
       streamSimple(m, context, opts) {
         calls.push({ m, context, opts });
@@ -56,8 +60,41 @@ function fixture(t, { decision = "ask", severity = "medium", mode = "auto", mode
   piDcg(pi, { client });
   const run = () => handlers.get("tool_call")({ toolName: "bash", input: { command } }, ctx);
   const userBash = () => handlers.get("user_bash")({ command, cwd: ctx.cwd }, ctx);
-  return { ctx, calls, panels, widgets, controller, notifications, entries, run, userBash };
+  return { ctx, calls, panels, widgets, controller, notifications, entries, run, userBash, setProfiles };
 }
+
+test("task overrides change the physical reviewer and effort without a session snapshot", async t => {
+  const h = fixture(t);
+  const other = { ...eco, id: "other" };
+  h.ctx.modelRegistry.getAvailable = () => [eco, other];
+  h.setProfiles({ balanced: { primary: { model: "fixture/other", thinkingLevel: "medium" } } },
+    { "pi-dcg/review": "balanced" });
+  await h.run();
+  assert.equal(h.calls[0].m, other);
+  assert.equal(h.calls[0].opts.reasoning, "medium");
+});
+
+test("a missing route cannot fall back to the main model", async t => {
+  const h = fixture(t);
+  h.setProfiles({ fast: { primary: { model: "fixture/missing", thinkingLevel: "low" } } });
+  await h.run();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.panels.length, 1);
+});
+
+test("unrelated providers, virtual targets and stale profile snapshots cannot select a reviewer", async t => {
+  const h = fixture(t, { profile: null });
+  h.ctx.sessionManager.getBranch = () => [{ type: "custom", customType: "model-profile", data: { eco: "fixture/eco" } }];
+  await h.run();
+  h.setProfiles({ fast: { primary: { model: "other/eco", thinkingLevel: "low" } } });
+  h.ctx.modelRegistry.getAvailable = () => [{ ...eco, provider: "other" }];
+  await h.run();
+  h.setProfiles({ fast: { primary: { model: "fixture/eco", thinkingLevel: "low" } } });
+  h.ctx.modelRegistry.getAvailable = () => [{ ...eco, api: "pi-virtual" }];
+  await h.run();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.panels.length, 3);
+});
 
 for (const [decision, mode] of [["allow", "auto"], ["deny", "auto"], ["ask", "off"], ["ask", "bad"]]) {
   test(`${decision}/${mode}: no model request`, async t => {
@@ -147,7 +184,7 @@ for (const command of ["date -u +%H:%M:%S", "sort -u names.txt", "git push -u or
 }
 
 for (const [name, options] of [
-  ["oversize", { command: "a".repeat(5000) }], ["no Eco", { profile: null }],
+  ["oversize", { command: "a".repeat(5000) }], ["no Task Models config", { profile: null }],
   ["unknown price", { model: { ...eco, cost: { input: 0, output: 0 } } }],
   ["expensive", { model: { ...eco, cost: { input: 8, output: 40 } } }]]) {
   test(`${name}: skip review instead of using Sport`, async t => {

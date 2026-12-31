@@ -73,6 +73,7 @@
     "node": ">=22.19.0"
   },
   "dependencies": {
+    "@henryqw/pi-task-models": "11.2.0",
     "@mocito/install-telemetry": "0.1.1",
     "smol-toml": "1.9.1"
   }

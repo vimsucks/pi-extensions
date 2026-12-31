@@ -74,7 +74,7 @@
   "protect": "Command protection",
   "enabled": "On",
   "mode": "AI review",
-  "model": "Eco model",
+  "model": "Review model",
   "userShell": "User ! / !!",
   "guarded": "Covered",
   "excluded": "Excluded",
@@ -117,7 +117,7 @@
   "modeManual": "Manual · No AI requests",
   "modeAssist": "Assist · AI advice only",
   "modeAuto": "Auto · Limited automatic approval",
-  "modePrompt": "AI review · Assist and Auto send unredacted commands to the Eco provider",
+  "modePrompt": "AI review · Assist and Auto send unredacted commands to the review provider",
   "saveWarning": "Save AI review and error handling for new sessions? Protection always starts enabled.",
   "savedDefaults": "Defaults saved for new sessions."
 }

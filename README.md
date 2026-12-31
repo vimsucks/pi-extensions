@@ -28,7 +28,7 @@ Install `npm:@juicesharp/rpiv-i18n` as a Pi extension for `/languages`. Select C
 
 ## Extensions
 
-- [pi-dcg](packages/pi-dcg/README.md): review shell commands in a terminal menu, with optional [Eco advice and limited automatic approval](packages/pi-dcg/README.md#eco-review). Based on [jvm/pi-mono at pi-dcg 0.5.1](https://github.com/jvm/pi-mono/tree/f1087d2595a5b9cf224421191289134e83561f9f/packages/pi-dcg) under its [MIT license](packages/pi-dcg/LICENSE).
+- [pi-dcg](packages/pi-dcg/README.md): review shell commands in a terminal menu, with optional [AI advice and limited automatic approval](packages/pi-dcg/README.md#ai-review). Based on [jvm/pi-mono at pi-dcg 0.5.1](https://github.com/jvm/pi-mono/tree/f1087d2595a5b9cf224421191289134e83561f9f/packages/pi-dcg) under its [MIT license](packages/pi-dcg/LICENSE).
 
 - [Copy code](#copy-code): search and copy code blocks from assistant replies.
 - [Task Models bridge](#task-models-bridge): use configured Task Models profiles as Pi virtual models.

@@ -1,6 +1,6 @@
 import { DynamicBorder, type ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
-import { ecoModel } from "./ai-review.js";
+import { resolveReviewModel } from "./ai-review.js";
 import { t } from "./i18n.js";
 import type { DcgRecovery } from "./recovery.js";
 import type { Defaults, SessionState } from "./session-state.js";
@@ -38,7 +38,7 @@ function rowsFor(state: DashboardState, model: string): Row[] {
     section(t("session", "Current session")),
     { ...item("protect", t("protect", "Command protection"), settings.enabled ? t("enabled", "On") : "OFF"), danger: !settings.enabled },
     item("mode", t("mode", "AI review"), settings.aiReview === "off" ? "manual" : settings.aiReview),
-    { label: t("model", "Eco model"), value: model },
+    { label: t("model", "Review model"), value: model },
     item("error", t("errors", "Bridge errors"), settings.onError === "allow" ? "fail-open" : "blocking"),
     { label: t("userShell", "User ! / !!"), value: state.guardUserBash ? t("guarded", "Covered") : t("excluded", "Excluded") },
     section(t("checks", "Branch checks")),
@@ -161,7 +161,7 @@ export async function openDashboard(ctx: ExtensionCommandContext, state: Dashboa
   let selected = 1;
   while (!signal.aborted) {
     const status = !settings.enabled ? "OFF" : state.healthy ? t("healthy", "Healthy") : t("unavailable", "Unavailable");
-    const model = ecoModel(ctx, ctx.sessionManager.getBranch());
+    const model = resolveReviewModel(ctx)?.model;
     const rows = rowsFor(state, model?.id ?? "—");
     const index = await choose(ctx, signal, `DCG ${state.version ?? ""} · ${status}`, rows, Math.min(selected, rows.length - 1));
     if (index === undefined || signal.aborted) return;
@@ -181,7 +181,7 @@ export async function openDashboard(ctx: ExtensionCommandContext, state: Dashboa
     } else if (action === "mode") {
       const values = ["off", "assist", "auto"] as const;
       const labels = [t("modeManual", "Manual · No AI requests"), t("modeAssist", "Assist · AI advice only"), t("modeAuto", "Auto · Limited automatic approval")];
-      const answer = await ctx.ui.select(t("modePrompt", "AI review · Assist and Auto send unredacted commands to the Eco provider"), labels, { signal });
+      const answer = await ctx.ui.select(t("modePrompt", "AI review · Assist and Auto send unredacted commands to the review provider"), labels, { signal });
       const mode = values[labels.indexOf(answer ?? "")];
       if (mode && mode !== settings.aiReview && state.canChange()) state.update({ aiReview: mode, onError: settings.onError });
     } else if (action === "error") {

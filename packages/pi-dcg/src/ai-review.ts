@@ -1,5 +1,5 @@
 import type { AIUsage } from "./session-state.js";
-import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import { resolveConfiguredTaskRoute, type ModelTask, type ResolvedTaskRoute } from "@henryqw/pi-task-models";
 import type { ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
 import type { Review } from "./command-review.js";
 import { getActiveLocale, t } from "./i18n.js";
@@ -29,30 +29,31 @@ export function eligibleForAuto(command: string, severity: string | undefined): 
   return (severity === "low" || severity === "medium") && localReads.has(command);
 }
 
-export function ecoModel(ctx: ExtensionContext, branch: readonly SessionEntry[]) {
-  let profile: SessionEntry | undefined;
-  for (let i = branch.length - 1; i >= 0; i--) {
-    const entry = branch[i];
-    if (entry.type === "custom" && entry.customType === "model-profile") {
-      profile = entry;
-      break;
+export const reviewTask: ModelTask = {
+  id: "pi-dcg/review",
+  label: "DCG Review",
+  purpose: "Review shell commands before approval",
+  defaultProfile: "fast",
+};
+
+export function resolveReviewModel(ctx: ExtensionContext): ResolvedTaskRoute | undefined {
+  if (!ctx.model) return;
+  try {
+    const route = resolveConfiguredTaskRoute(ctx, reviewTask);
+    const { model } = route;
+    // The virtual model's cost and credentials are not the physical provider's.
+    if (model.api === "pi-virtual" || model.provider !== ctx.model.provider ||
+        unsafeText.test(model.id) || !ctx.modelRegistry.hasConfiguredAuth(model)) return;
+    const rates = [model.cost, ...(model.cost.tiers ?? []).filter(tier => tier.inputTokensAbove < INPUT_LIMIT)];
+    for (const { input, output } of rates) {
+      if (!Number.isFinite(input) || !Number.isFinite(output) || input <= 0 || output <= 0) return;
+      if ((INPUT_LIMIT * input + OUTPUT_LIMIT * output) / 1_000_000 > MAX_COST) return;
     }
+    return route;
+  } catch {
+    // Missing, invalid and unavailable routes all require ordinary human review.
+    return;
   }
-  if (profile?.type !== "custom") return;
-  const ref = (profile.data as { eco?: unknown } | undefined)?.eco;
-  if (typeof ref !== "string" || !ctx.model) return;
-  const provider = ctx.model.provider;
-  if (!ref.startsWith(`${provider}/`)) return;
-  const id = ref.slice(provider.length + 1);
-  if (!id || unsafeText.test(id)) return;
-  const model = ctx.modelRegistry.find(provider, id);
-  if (!model || model.id !== id || model.provider !== provider || !ctx.modelRegistry.hasConfiguredAuth(model)) return;
-  const rates = [model.cost, ...(model.cost.tiers ?? []).filter(tier => tier.inputTokensAbove < INPUT_LIMIT)];
-  for (const { input, output } of rates) {
-    if (!Number.isFinite(input) || !Number.isFinite(output) || input <= 0 || output <= 0) return;
-    if ((INPUT_LIMIT * input + OUTPUT_LIMIT * output) / 1_000_000 > MAX_COST) return;
-  }
-  return model;
 }
 
 // Only omit optional history excerpts. Never filter the command or the review by keyword.
@@ -116,19 +117,18 @@ export function formatReviewUsage({ model, usage }: AIReviewResult): string {
 export async function reviewWithAI(ctx: ExtensionContext, review: Review, signal: AbortSignal, report?: (usage: AIUsage) => void): Promise<AIReviewResult | undefined> {
   try {
     if (signal.aborted || !ctx.isProjectTrusted() || process.env.PI_OFFLINE === "1") return;
-    const branch = ctx.sessionManager.getBranch();
-    const model = ecoModel(ctx, branch);
-    if (!model) return;
-    const context = requestContext(branch, review);
+    const route = resolveReviewModel(ctx);
+    if (!route) return;
+    const { model, thinkingLevel } = route;
+    const context = requestContext(ctx.sessionManager.getBranch(), review);
     if (!context) return;
-    const level = getSupportedThinkingLevels(model)[0];
     const stop = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]);
     const started = Date.now();
     const metrics: AIUsage = { model: model.id };
     report?.(metrics);
     const pending = ctx.modelRegistry.streamSimple(model, context, {
       signal: stop, timeoutMs: TIMEOUT_MS, maxRetries: 0, maxTokens: OUTPUT_LIMIT,
-      cacheRetention: "none", reasoning: level === "off" ? undefined : level,
+      cacheRetention: "none", reasoning: thinkingLevel === "off" ? undefined : thinkingLevel,
     }).result();
     const response = await Promise.race([pending, new Promise<undefined>(resolve => {
       if (stop.aborted) resolve(undefined);

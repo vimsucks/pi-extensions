@@ -34,7 +34,7 @@ from this terminal-only status.
 
 ### Session dashboard
 
-Open `/dcg` in the terminal. Use Up/Down or j/k to move, Space or Page Down to scroll, Enter to select, and Esc to return. The panel shows the bridge version, health, coverage, available Eco model, branch statistics and recent policy blocks. Use **Check DCG again** to retry the health probe. RPC clients retain the text status report.
+Open `/dcg` in the terminal. Use Up/Down or j/k to move, Space or Page Down to scroll, Enter to select, and Esc to return. The panel shows the bridge version, health, coverage, available review model, branch statistics and recent policy blocks. Use **Check DCG again** to retry the health probe. RPC clients retain the text status report.
 
 - **Command protection** starts on. Only an idle, trusted terminal session can disable it after a separate confirmation. OFF skips the DCG hook and AI review, including for user shell commands. Re-enable it in the same panel. Reloading, starting or resuming a session, or forking restores protection.
 - **AI review** and **Bridge errors** follow the current session branch. Manual means DCG still checks commands without consulting AI. Save as defaults writes only `piDcg.aiReview` and `piDcg.onError` in your user settings. An explicit `PI_DCG_ON_ERROR` takes precedence over the saved default. Branch settings take precedence over defaults.
@@ -100,14 +100,14 @@ For `exec_command`, DCG canonicalizes `workdir`, checks `cmd` there, and seals a
 | --- | --- |
 | Empty stdout / explicit `allow` | Execute the command |
 | `permissionDecision: "deny"` | Block and show bounded rule/remediation details |
-| `permissionDecision: "ask"` | Request confirmation, subject to the optional [Eco review](#eco-review) for agent commands. Block without a UI. |
+| `permissionDecision: "ask"` | Request confirmation, subject to the optional [AI review](#ai-review) for agent commands. Block without a UI. |
 | Bridge failure | Allow by default, warning when UI is available; configurable to block |
 
 Hard denials stop the original call without prompting. The agent sees a policy block, the reason and any safer alternative, not a redemption code. A user denial tells the agent not to retry an equivalent command without new instructions. Cancellation tells it to stop. A guard failure in blocking mode asks it to report the problem instead of trying again.
 
 DCG confirmation dialogs run one at a time per extension instance, so parallel bash calls cannot replace each other's DCG prompt. Policy checks and allowed commands remain concurrent. Turn cancellation dismisses the active confirmation and blocks queued confirmations; runtime shutdown, including reload or session replacement, also cancels pending checks and confirmations. Cancellation blocks even with `PI_DCG_ON_ERROR=allow`, and a late dialog response cannot approve a cancelled call.
 
-### Eco review
+### AI review
 
 AI review is off by default. Use `/dcg` to change it for this branch or add this field to your **user** `~/.pi/agent/settings.json` and run `/reload`:
 
@@ -116,16 +116,16 @@ AI review is off by default. Use `/dcg` to change it for this branch or add this
 ```
 
 - `off`: keep the existing approval panel. No model request.
-- `assist`: wait silently for the Eco model, then show the result in the approval panel. You decide.
-- `auto`: for a trusted project, an exact local read on the list below with a **low** or **medium** DCG severity can proceed only if the Eco model also recommends `allow`. Otherwise you decide. Eligible approvals show a notification without opening a panel.
+- `assist`: wait silently for the review model, then show the result in the approval panel. You decide.
+- `auto`: for a trusted project, an exact local read on the list below with a **low** or **medium** DCG severity can proceed only if the review model also recommends `allow`. Otherwise you decide. Eligible approvals show a notification without opening a panel.
 
 The complete list is `pwd`, `pwd -P`, `ls`, `ls -a`, `ls -l`, `ls -al`, `ls -la`, `git status`, `git status -s`, `git status -sb`, `git status --short`, `git branch --show-current`, `git rev-parse HEAD` and `git rev-parse --show-toplevel`. Extra whitespace, flags, paths, pipelines, redirects and shell substitutions do not match. These commands normally pass DCG directly and then **no review is requested**. High, critical and unknown severity always require manual confirmation for `ask`.
 
-Only agent `ask` decisions in the terminal can start a review. DCG `allow` and `deny`, user `!` and `!!`, RPC, headless sessions and untrusted projects never request one. The latest `model-profile` entry on the current branch must name an available Eco chat model on the session provider. There is no fallback to Sport or another provider.
+Only agent `ask` decisions in the terminal can start a review. DCG `allow` and `deny`, user `!` and `!!`, RPC, headless sessions and untrusted projects never request one. The `pi-dcg/review` task defaults to `fast`. Use `/task-models` to choose a physical text model and thinking level. The route must be in scope, authenticated and on the active model’s provider. When the active selection is a virtual alias, or the route is missing, too expensive or virtual, the extension asks you directly. There is no automatic fallback to the main model.
 
-Review uses one tool-free request with the lowest supported reasoning level, a conservative 4,096-token input budget, a 512-token output request and an eight-second deadline. Unknown or zero rates and a maximum estimated token cost above USD 0.001 skip review. Rates come from the provider catalog, not an invoice. Provider overhead, billing and cancellation can vary. Failure, timeout or invalid output returns control to you without an extension retry.
+Review uses one tool-free request with the resolved task route’s thinking level, a conservative 4,096-token input budget, a 512-token output request and an eight-second deadline. Unknown or zero rates and a maximum estimated token cost above USD 0.001 skip review. Rates come from the provider catalog, not an invoice. Provider overhead, billing and cancellation can vary. Failure, timeout or invalid output returns control to you without an extension retry.
 
-**Privacy:** Review sends the unredacted agent command (including any inline credentials), directory, policy context and limited recent conversation to the Eco provider. Read [what is sent](SECURITY.md#optional-eco-review) before enabling it.
+**Privacy:** Review sends the unredacted agent command (including any inline credentials), directory, policy context and limited recent conversation to the review provider. Read [what is sent](SECURITY.md#optional-ai-review) before enabling it.
 
 Reviews run without a progress indicator. Interrupting the turn cancels the review and blocks execution. On timeout or failure the normal approval panel opens without advice.
 
@@ -142,7 +142,7 @@ The full-width panel opens at the bottom of the terminal. It shows the reported 
 
 The picker uses the language selected with `/languages`. In Chinese, known rule IDs get a short local explanation. Press **D** to see the original warning with authorization data redacted. Unknown rules retain the original warning. Command arguments are never translated.
 
-The Eco reviewer is asked for one sentence about the actual effect and zero to two additional, non-redundant risks. The local checks for automatic approval do not depend on the wording of that explanation.
+The AI reviewer is asked for one sentence about the actual effect and zero to two additional, non-redundant risks. The local checks for automatic approval do not depend on the wording of that explanation.
 
 RPC extension UI receives the full warning in one confirmation. Print/JSON sessions without UI block `ask` decisions. RPC **agent tool calls** are distinct from the excluded RPC control-channel `bash` command.
 
